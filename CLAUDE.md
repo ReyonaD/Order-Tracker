@@ -231,6 +231,33 @@ printed. See memory note `delivery-feature` / the plan file.
 - Deeper point-in-time notes live in `~/.claude/.../memory/` (local only). This CLAUDE.md is
   the portable source of truth — prefer updating it.
 
+## Etsy side: Shopify | Etsy switch, work types (2026-12-11)
+- The sidebar has a **SHOPIFY | ETSY** switch (`Sidebar.tsx` `platform`, remembered in localStorage `ot_platform`).
+  Everything older is the Shopify side; the Etsy side = one page per **work type**: Embroidery, Custom DTF, Laser, Apparel
+  (`components/embroidery/kinds.ts`, server twin `config/etsyKinds.ts` — keep in sync). Access for all four = the old
+  Embroidery access (`canViewEmbroidery` / EMBROIDERY role); `EmbroideryOnlyPage` shows the four pages with a sidebar.
+- **One table for all Etsy orders** (`EmbOrder`, name kept): the ShipStation sync stores EVERY order and tags it with
+  `kinds[]` from the **EmbKindRule** table (first match by position wins; `field` sku|name, case-insensitive regex;
+  items carry their `kind`; OTHER only when nothing matched). Seeded rules: SKU `DDTF|UVVDTF` → DTF_TRANSFER (plain
+  transfer listings, no page), SKU `ORN` → LASER, name `embroider` / SKU `EMB` → EMBROIDERY, **SKU `msj` → CUSTOM_DTF**
+  (the shop's marker for a customer-supplied photo/text design; a name-based custom rule pulled in wrong orders and was
+  dropped), laser SKU prefixes/names → LASER, shirt-like names or SKU `SWE|comf` → APPAREL. SKU prefixes are product
+  kinds (comf = Comfort Colors, SWE = sweatshirt, JWLRS/MIRR/CLIP = laser goods), not processes. UI: "Rules" button →
+  `/embroidery/rules` CRUD + `POST /embroidery/reclassify` (re-runs rules over stored items).
+- All `/embroidery/*` endpoints take `?kind=` (default EMBROIDERY): orders/meta/options filter by kind; `EmbOption` is
+  per `kind`. Manual columns per kind come from `KIND_COLUMNS`; keys that are real columns (customerService, orderStatus,
+  designStatus, logoOrText, preparedBy, printStatus) are columns, the rest (csNote, info, designerNote, replies,
+  printedOutBy, cancelReason, packStatus, …) live in `EmbOrder.fields` JSON. `printStatus` PRINTED is "produced" for
+  every kind (scan works for all). Views per kind in `KIND_VIEWS` (nodesign = embroidery only).
+- **To do start per kind:** `EMB_TODO_FROM_<KIND>` (e.g. `EMB_TODO_FROM_LASER=2026-12-11`) overrides `EMB_TODO_FROM`;
+  Laser/Apparel start on the go-live day because nobody tracked them before.
+- **Custom DTF** = the "NEW PHOTO CUSTOM" sheet (Nov+Dec 2026 imported: 414 orders, print date → PRINTED by "old sheet",
+  USAMA → Prepared by). Its text columns (Information / What the designer wrote / Replies from messengers) are free text.
+- The same order number more than once in ShipStation = the product was sent again with a new label (**↻ Resend**
+  badge from `copies` in the orders response).
+- Theme: `theme.tsx` + `theme-liquid.css` = optional "Liquid" look under `html[data-ot-theme="liquid"]` (toggle in the
+  top bar, localStorage `ot_theme`); the classic stylesheet is untouched — delete the two files to drop it.
+
 ## Embroidery (sidebar 🧵, 2026-11-14)
 Replaces the hand-filled Google Sheet "EMB-EMBROIDERY ORDERS".
 - **Access:** ADMIN, users with the `canViewEmbroidery` flag (Admin → Users, like Reports/Sheets/Staff), and the built-in

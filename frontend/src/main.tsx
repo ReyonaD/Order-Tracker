@@ -6,6 +6,10 @@ import { AuthProvider } from "./auth/AuthContext";
 import ErrorBoundary from "./ErrorBoundary";
 import App from "./App";
 import "./styles.css";
+import "./theme-liquid.css";
+import { applyTheme, getTheme } from "./theme";
+
+applyTheme(getTheme());
 
 const queryClient = new QueryClient({
   defaultOptions: {

@@ -1,45 +1,44 @@
 import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, getToken, qs } from "../../api/client";
+import { ColDef, KIND_COLUMNS, KIND_LABEL, KIND_VIEWS, Kind, REAL_COLUMNS } from "./kinds";
 import "./embroidery.css";
 
-// Embroidery: the EMB-EMBROIDERY ORDERS sheet as a page. ShipStation fills the orders
-// (every Etsy shop), Dropbox the design links, the packing-slip barcode PRINTED.
-// Customer service, order status, design status, logo/text and prepared by stay manual.
+// One page per Etsy work type (Embroidery, Custom DTF, Laser, Apparel) over the same table of
+// ShipStation orders. ShipStation fills the orders (every Etsy shop), Dropbox the design links,
+// the packing-slip barcode PRINTED. The manual columns per kind come from kinds.ts.
 
-type Column = "customerService" | "orderStatus" | "designStatus" | "logoOrText" | "preparedBy" | "printStatus";
-interface Option { id: string; column: Column; value: string; color: string; position: number }
+interface Option { id: string; column: string; value: string; color: string; position: number }
 interface Design { id: string; name: string; uploadedAt: string | null }
-interface Item { name: string | null; sku: string | null; quantity: number; imageUrl: string | null; options: { name: string; value: string }[] }
+interface Item { name: string | null; sku: string | null; quantity: number; imageUrl: string | null; options: { name: string; value: string }[]; kind?: string }
 interface EmbOrder {
   id: string; orderNumber: string; shopName: string | null; orderDate: string; shipByDate: string | null;
-  ssStatus: string; shippedAt: string | null; customerName: string | null; products: string; items: Item[];
+  ssStatus: string; shippedAt: string | null; customerName: string | null; products: string; items: Item[]; kinds: string[];
   customerService: string | null; orderStatus: string | null; designStatus: string | null; logoOrText: string | null;
   preparedBy: string | null; note: string | null; printStatus: string | null; printedAt: string | null; printedBy: string | null;
-  designs: Design[];
+  fields: Record<string, string>; designs: Design[]; copies: number;
 }
 interface SyncInfo { configured: boolean; last: { at: string; error: string | null } | null }
 interface Meta {
-  options: Option[]; shops: string[]; counts: { todo: number; nolabel: number }; ssWebUrl: string;
+  kind: Kind; options: Option[]; shops: string[]; counts: { todo: number; nolabel: number }; todoByKind: Record<string, number>; ssWebUrl: string;
   sync: { shipstation: SyncInfo; dropbox: SyncInfo };
 }
+interface Rule { id: string; kind: string; field: "sku" | "name"; pattern: string; position: number }
 
-const COLUMN_LABEL: Record<Column, string> = {
-  customerService: "Customer service", orderStatus: "Order status", designStatus: "Design status",
-  logoOrText: "Logo or text", preparedBy: "Prepared by", printStatus: "Print status",
+// To do = label created and not printed (labels are bought in the morning, then the orders are produced)
+const VIEW_DEFS: Record<string, { label: string; title: string }> = {
+  todo: { label: "To do", title: "Label created, not printed yet" },
+  nodesign: { label: "No design yet", title: "Not printed, no design file in Dropbox (READY DESIGN orders are left out)" },
+  nolabel: { label: "No label yet", title: "Not printed, no label created in ShipStation yet" },
+  printed: { label: "Printed", title: "Barcode scanned or marked PRINTED" },
+  labelled: { label: "Label created", title: "Every order with a ShipStation label" },
+  cancelled: { label: "Cancelled", title: "Cancelled in ShipStation or marked CANCELED" },
+  all: { label: "All", title: "Every order of this work type" },
 };
-// To do = label created and not printed (labels are bought in the morning, then the orders are embroidered)
-const VIEWS = [
-  { key: "todo", label: "To do", title: "Label created, not printed yet" },
-  { key: "nodesign", label: "No design yet", title: "Not printed, no design file in Dropbox (READY DESIGN orders are left out)" },
-  { key: "nolabel", label: "No label yet", title: "Not printed, no label created in ShipStation yet" },
-  { key: "printed", label: "Printed", title: "Barcode scanned or marked PRINTED" },
-  { key: "labelled", label: "Label created", title: "Every order with a ShipStation label" },
-  { key: "cancelled", label: "Cancelled", title: "Cancelled in ShipStation or marked CANCELED" },
-  { key: "all", label: "All", title: "Every embroidery order of the last weeks" },
-];
 const API_URL = import.meta.env.VITE_API_URL ?? "/api";
 const designUrl = (id: string) => `${API_URL}/embroidery/design/${id}?token=${encodeURIComponent(getToken() || "")}`;
+/** the manual value of a column: a real column or the per-kind JSON bag */
+const val = (o: EmbOrder, key: string): string | null => (REAL_COLUMNS.has(key) ? (o as unknown as Record<string, string | null>)[key] : o.fields?.[key]) ?? null;
 
 const ink = (hex: string) => {
   const n = parseInt(hex.slice(1), 16);
@@ -53,10 +52,11 @@ const ago = (iso: string) => {
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
 };
 
-export default function EmbroideryPanel() {
+export default function EmbroideryPanel({ kind = "EMBROIDERY" }: { kind?: Kind }) {
   const [tab, setTab] = useState<"orders" | "scan">("orders");
   const [lists, setLists] = useState(false);
-  const meta = useQuery({ queryKey: ["embMeta"], queryFn: () => api.get<Meta>("/embroidery/meta"), refetchInterval: 20_000 });
+  const [rules, setRules] = useState(false);
+  const meta = useQuery({ queryKey: ["embMeta", kind], queryFn: () => api.get<Meta>(`/embroidery/meta${qs({ kind })}`), refetchInterval: 20_000 });
   return (
     <div className="emb-panel">
       <div className="emb-tabs">
@@ -65,9 +65,11 @@ export default function EmbroideryPanel() {
         <div className="emb-spacer" />
         {meta.data && <SyncBadge meta={meta.data} />}
         <button className="emb-btn" onClick={() => setLists(true)}>Edit lists</button>
+        <button className="emb-btn" title="Which products count as embroidery, custom DTF, laser or apparel" onClick={() => setRules(true)}>Rules</button>
       </div>
-      {tab === "orders" ? <OrdersTab meta={meta.data} /> : <ScanTab />}
-      {lists && meta.data && <ListsEditor options={meta.data.options} onClose={() => setLists(false)} />}
+      {tab === "orders" ? <OrdersTab kind={kind} meta={meta.data} /> : <ScanTab />}
+      {lists && meta.data && <ListsEditor kind={kind} options={meta.data.options} onClose={() => setLists(false)} />}
+      {rules && <RulesEditor onClose={() => setRules(false)} />}
     </div>
   );
 }
@@ -89,15 +91,17 @@ function SyncBadge({ meta }: { meta: Meta }) {
     <div className="emb-syncs">
       <span className="emb-sync off">Auto-sync: ShipStation every 3 min, Dropbox every 1 min ·</span>
       {part("ShipStation", meta.sync.shipstation, "3 minutes")}
-      {part("Dropbox", meta.sync.dropbox, "minute")}
+      {meta.kind === "EMBROIDERY" && part("Dropbox", meta.sync.dropbox, "minute")}
       <button className="emb-btn" disabled={sync.isPending} onClick={() => sync.mutate()}>{sync.isPending ? "Syncing…" : "↻ Sync now"}</button>
     </div>
   );
 }
 
 // ── Orders ──────────────────────────────────────────────────────────────────
-function OrdersTab({ meta }: { meta?: Meta }) {
+function OrdersTab({ kind, meta }: { kind: Kind; meta?: Meta }) {
   const qc = useQueryClient();
+  const columns = KIND_COLUMNS[kind];
+  const views = KIND_VIEWS[kind];
   const [view, setView] = useState("todo");
   const [shop, setShop] = useState("");
   const [search, setSearch] = useState("");
@@ -109,15 +113,15 @@ function OrdersTab({ meta }: { meta?: Meta }) {
   const [dir, setDir] = useState<"asc" | "desc">("asc");
   useEffect(() => { const t = setTimeout(() => { setQ(search.trim()); setPage(1); }, 300); return () => clearTimeout(t); }, [search]);
 
-  const key = ["embOrders", view, shop, q, page, sort, dir];
+  const key = ["embOrders", kind, view, shop, q, page, sort, dir];
   const orders = useQuery({
     queryKey: key,
-    queryFn: () => api.get<{ orders: EmbOrder[]; total: number; pageSize: number }>(`/embroidery/orders${qs({ view, shop, q, page, sort, dir: sort ? dir : "" })}`),
+    queryFn: () => api.get<{ orders: EmbOrder[]; total: number; pageSize: number }>(`/embroidery/orders${qs({ kind, view, shop, q, page, sort, dir: sort ? dir : "" })}`),
     refetchInterval: 30_000, placeholderData: keepPreviousData,
   });
   const patch = useMutation({
-    mutationFn: (b: { id: string; field: Column | "note"; value: string | null }) =>
-      api.patch<{ order: EmbOrder }>(`/embroidery/orders/${b.id}`, { field: b.field, value: b.value }),
+    mutationFn: (b: { id: string; field: string; value: string | null }) =>
+      api.patch<{ order: EmbOrder }>(`/embroidery/orders/${b.id}`, { kind, field: b.field, value: b.value }),
     onSuccess: (r) => {
       qc.setQueryData(key, (d: { orders: EmbOrder[] } | undefined) => d && { ...d, orders: d.orders.map((o) => (o.id === r.order.id ? r.order : o)) });
       // a change can move the order out of this list (CANCELED, PRINTED, READY DESIGN)
@@ -126,7 +130,7 @@ function OrdersTab({ meta }: { meta?: Meta }) {
     },
   });
   const addOption = useMutation({
-    mutationFn: (b: { column: Column; value: string }) => api.post("/embroidery/options", b),
+    mutationFn: (b: { column: string; value: string }) => api.post("/embroidery/options", { kind, ...b }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["embMeta"] }),
   });
   // an order the sync skipped: pull it by number, then show it in "All"
@@ -140,15 +144,16 @@ function OrdersTab({ meta }: { meta?: Meta }) {
     },
   });
 
-  const opts = (c: Column) => (meta?.options ?? []).filter((o) => o.column === c);
-  const set = (o: EmbOrder, field: Column, value: string | null) => patch.mutate({ id: o.id, field, value });
-  const pick = (o: EmbOrder, c: Column) => (
-    <PillSelect value={o[c]} options={opts(c)} onChange={(v) => set(o, c, v)}
+  const opts = (c: string) => (meta?.options ?? []).filter((o) => o.column === c);
+  const set = (o: EmbOrder, field: string, value: string | null) => patch.mutate({ id: o.id, field, value });
+  const pick = (o: EmbOrder, c: string) => (
+    <PillSelect value={val(o, c)} options={opts(c)} onChange={(v) => set(o, c, v)}
       onAdd={async (v) => { await addOption.mutateAsync({ column: c, value: v }); set(o, c, v); }} />
   );
   const rows = orders.data?.orders ?? [];
   const total = orders.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / (orders.data?.pageSize ?? 200)));
+  const nCols = 3 + columns.length;
 
   // click a header: sort ascending; click again: descending; a third click goes back to the list's own order
   const clickSort = (k: string) => {
@@ -157,20 +162,53 @@ function OrdersTab({ meta }: { meta?: Meta }) {
     else if (dir === "asc") setDir("desc");
     else setSort("");
   };
-  const Th = ({ k, children }: { k: string; children: string }) => (
-    <th className={`emb-sortable ${sort === k ? "on" : ""}`} onClick={() => clickSort(k)} title="Click to sort">
-      {children}<span className="emb-arrow">{sort === k ? (dir === "asc" ? "▲" : "▼") : "⇅"}</span>
-    </th>
-  );
+  const sortable = (c: ColDef) => c.type !== "text" && (c.type === "builtin" || REAL_COLUMNS.has(c.key));
+  const Th = ({ k, children, plain }: { k: string; children: string; plain?: boolean }) => plain
+    ? <th>{children}</th>
+    : (
+      <th className={`emb-sortable ${sort === k ? "on" : ""}`} onClick={() => clickSort(k)} title="Click to sort">
+        {children}<span className="emb-arrow">{sort === k ? (dir === "asc" ? "▲" : "▼") : "⇅"}</span>
+      </th>
+    );
+
+  const cell = (o: EmbOrder, c: ColDef) => {
+    if (c.type === "select") {
+      const title = c.key === "printStatus" && o.printStatus === "PRINTED" && o.printedBy ? `${o.printedBy} · ${stamp(o.printedAt)}` : undefined;
+      return <td key={c.key} title={title}>{pick(o, c.key)}</td>;
+    }
+    if (c.type === "text") return <td key={c.key} className="emb-textcell"><TextCell value={val(o, c.key)} onSave={(v) => set(o, c.key, v)} /></td>;
+    switch (c.key) {
+      case "product": return <td key={c.key}><span className="emb-product">{o.products}</span></td>;
+      case "printDate": return <td key={c.key} className="emb-nowrap">{o.printedAt ? day(o.printedAt) : <span className="emb-dim">—</span>}</td>;
+      case "design": return (
+        <td key={c.key}>
+          {o.designs.length ? o.designs.map((d) => (
+            <a key={d.id} className="emb-design" href={designUrl(d.id)} target="_blank" rel="noreferrer" title={d.name}>📎 {d.name}</a>
+          )) : <span className="emb-dim">—</span>}
+        </td>
+      );
+      case "label": {
+        const late = o.shipByDate && o.ssStatus === "awaiting_shipment" && new Date(o.shipByDate) < new Date();
+        return (
+          <td key={c.key} className="emb-nowrap">
+            {o.ssStatus === "shipped" ? <span className="emb-tag yes" title={`Label created ${day(o.shippedAt)}`}>YES</span>
+              : o.ssStatus === "cancelled" ? <span className="emb-tag no">CANCELED</span>
+                : o.shipByDate ? <span className={`emb-shipby ${late ? "late" : ""}`}>by {day(o.shipByDate)}</span> : null}
+          </td>
+        );
+      }
+      default: return <td key={c.key} />;
+    }
+  };
 
   return (
     <div className="emb-orders">
       <div className="emb-toolbar">
         <div className="emb-filters">
-          {VIEWS.map((v) => (
-            <button key={v.key} title={v.title} className={`emb-filter ${view === v.key ? "on" : ""}`} onClick={() => { setView(v.key); setPage(1); }}>
-              {v.label}
-              {(v.key === "todo" || v.key === "nolabel") && meta ? <span>{meta.counts[v.key]}</span> : null}
+          {views.map((k) => (
+            <button key={k} title={VIEW_DEFS[k].title} className={`emb-filter ${view === k ? "on" : ""}`} onClick={() => { setView(k); setPage(1); }}>
+              {VIEW_DEFS[k].label}
+              {(k === "todo" || k === "nolabel") && meta ? <span>{meta.counts[k]}</span> : null}
             </button>
           ))}
         </div>
@@ -187,15 +225,13 @@ function OrdersTab({ meta }: { meta?: Meta }) {
         <table className="emb-table">
           <thead>
             <tr>
-              <Th k="date">Date</Th><Th k="order">Order no</Th><Th k="shop">Shop name</Th><Th k="customerService">Customer service</Th>
-              <Th k="orderStatus">Order status</Th><Th k="product">Product</Th><Th k="design">Design</Th><Th k="designStatus">Design status</Th>
-              <Th k="logoOrText">Logo or text</Th><Th k="printStatus">Print status</Th><Th k="label">Label created</Th><Th k="preparedBy">Prepared by</Th>
+              <Th k="date">Date</Th><Th k="order">Order no</Th><Th k="shop">Shop name</Th>
+              {columns.map((c) => <Th key={c.key} k={c.key} plain={!sortable(c)}>{c.label}</Th>)}
             </tr>
           </thead>
           <tbody>
             {rows.map((o) => {
               const isOpen = open === o.id;
-              const late = o.shipByDate && o.ssStatus === "awaiting_shipment" && new Date(o.shipByDate) < new Date();
               return [
                 <tr key={o.id} className={`emb-row ${isOpen ? "open" : ""}`}>
                   <td className="emb-nowrap">{day(o.orderDate)}</td>
@@ -208,40 +244,26 @@ function OrdersTab({ meta }: { meta?: Meta }) {
                       <a className="emb-sslink" title="Open in ShipStation" target="_blank" rel="noreferrer"
                         href={`${meta.ssWebUrl}/orders/all-orders-search-result?quickSearch=${encodeURIComponent(o.orderNumber)}`}>↗</a>
                     )}
+                    {o.copies > 1 && <span className="emb-resend" title={`This order number has ${o.copies} records in ShipStation: the product was sent again with a new label (or will be)`}>↻ Resend</span>}
+                    {o.kinds.length > 1 && <span className="emb-multi" title={`Also: ${o.kinds.filter((k) => k !== kind).map((k) => KIND_LABEL[k as Kind] ?? k).join(", ")}`}>+{o.kinds.length - 1}</span>}
                   </td>
                   <td><span className="emb-shop">{o.shopName ?? "—"}</span></td>
-                  <td>{pick(o, "customerService")}</td>
-                  <td>{pick(o, "orderStatus")}</td>
-                  <td><span className="emb-product">{o.products}</span></td>
-                  <td>
-                    {o.designs.length ? o.designs.map((d) => (
-                      <a key={d.id} className="emb-design" href={designUrl(d.id)} target="_blank" rel="noreferrer" title={d.name}>📎 {d.name}</a>
-                    )) : <span className="emb-dim">—</span>}
-                  </td>
-                  <td>{pick(o, "designStatus")}</td>
-                  <td>{pick(o, "logoOrText")}</td>
-                  <td title={o.printStatus === "PRINTED" && o.printedBy ? `${o.printedBy} · ${stamp(o.printedAt)}` : undefined}>{pick(o, "printStatus")}</td>
-                  <td className="emb-nowrap">
-                    {o.ssStatus === "shipped" ? <span className="emb-tag yes" title={`Label created ${day(o.shippedAt)}`}>YES</span>
-                      : o.ssStatus === "cancelled" ? <span className="emb-tag no">CANCELED</span>
-                        : o.shipByDate ? <span className={`emb-shipby ${late ? "late" : ""}`}>by {day(o.shipByDate)}</span> : null}
-                  </td>
-                  <td>{pick(o, "preparedBy")}</td>
+                  {columns.map((c) => cell(o, c))}
                 </tr>,
                 isOpen && (
                   <tr key={`${o.id}-d`} className="emb-detail-row">
-                    <td colSpan={12}><OrderDetail o={o} onNote={(v) => patch.mutate({ id: o.id, field: "note", value: v })} /></td>
+                    <td colSpan={nCols}><OrderDetail o={o} onNote={(v) => patch.mutate({ id: o.id, field: "note", value: v })} /></td>
                   </tr>
                 ),
               ];
             })}
             {!orders.isLoading && rows.length === 0 && (
-              <tr><td colSpan={12} className="emb-empty">
+              <tr><td colSpan={nCols} className="emb-empty">
                 {q || shop ? "No order matches." : view === "todo" ? "Nothing to do 🎉" : "No orders here."}
                 {/^\d{6,}$/.test(q) && (
                   <div className="emb-import">
                     {importOrder.data?.orderNumber === q && !importOrder.data.found
-                      ? "ShipStation has no embroidery order with this number."
+                      ? "ShipStation has no order with this number."
                       : <button className="emb-btn" disabled={importOrder.isPending} onClick={() => importOrder.mutate(q)}>
                           {importOrder.isPending ? "Looking up…" : `Import ${q} from ShipStation`}
                         </button>}
@@ -263,6 +285,25 @@ function OrdersTab({ meta }: { meta?: Meta }) {
   );
 }
 
+/** Free-text cell: click to edit, saves on blur / Enter, Esc cancels. */
+function TextCell({ value, onSave }: { value: string | null; onSave: (v: string | null) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value ?? "");
+  useEffect(() => { if (!editing) setDraft(value ?? ""); }, [value, editing]);
+  if (!editing) {
+    return (
+      <button className={`emb-text ${value ? "" : "empty"}`} title={value ?? "Click to write"} onClick={() => setEditing(true)}>
+        {value || "—"}
+      </button>
+    );
+  }
+  const save = () => { setEditing(false); if (draft.trim() !== (value ?? "")) onSave(draft.trim() || null); };
+  return (
+    <textarea className="emb-text-edit" autoFocus value={draft} rows={2} onChange={(e) => setDraft(e.target.value)} onBlur={save}
+      onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); save(); } if (e.key === "Escape") { setDraft(value ?? ""); setEditing(false); } }} />
+  );
+}
+
 function OrderDetail({ o, onNote }: { o: EmbOrder; onNote: (v: string | null) => void }) {
   const [note, setNote] = useState(o.note ?? "");
   return (
@@ -273,7 +314,7 @@ function OrderDetail({ o, onNote }: { o: EmbOrder; onNote: (v: string | null) =>
             {it.imageUrl && <img src={it.imageUrl} alt="" loading="lazy" />}
             <div>
               <div className="emb-item-name">{it.quantity > 1 && <b>{it.quantity}× </b>}{it.name}</div>
-              {it.sku && <div className="emb-dim">SKU {it.sku}</div>}
+              <div className="emb-dim">{it.sku ? `SKU ${it.sku}` : ""}{it.kind ? ` · ${KIND_LABEL[it.kind as Kind] ?? it.kind}` : ""}</div>
               <dl className="emb-opts">
                 {it.options.map((p, j) => <div key={j}><dt>{p.name}</dt><dd>{p.value}</dd></div>)}
               </dl>
@@ -356,7 +397,7 @@ function ScanTab() {
   const last = log[0];
   const MSG = {
     printed: ["ok", "Marked PRINTED"], already: ["warn", "Already printed"],
-    cancelled: ["warn", "Marked PRINTED — but this order is CANCELLED in ShipStation"], unknown: ["err", "Not an embroidery order"],
+    cancelled: ["warn", "Marked PRINTED — but this order is CANCELLED in ShipStation"], unknown: ["err", "Not a known Etsy order"],
   } as const;
   return (
     <div className="emb-scan">
@@ -390,23 +431,24 @@ function ScanTab() {
   );
 }
 
-// ── Dropdown lists ──────────────────────────────────────────────────────────
-function ListsEditor({ options, onClose }: { options: Option[]; onClose: () => void }) {
+// ── Dropdown lists (per kind) ───────────────────────────────────────────────
+function ListsEditor({ kind, options, onClose }: { kind: Kind; options: Option[]; onClose: () => void }) {
   const qc = useQueryClient();
   const done = () => qc.invalidateQueries({ queryKey: ["embMeta"] });
-  const add = useMutation({ mutationFn: (b: { column: Column; value: string; color: string }) => api.post("/embroidery/options", b), onSuccess: done });
+  const add = useMutation({ mutationFn: (b: { column: string; value: string; color: string }) => api.post("/embroidery/options", { kind, ...b }), onSuccess: done });
   const color = useMutation({ mutationFn: (b: { id: string; color: string }) => api.patch(`/embroidery/options/${b.id}`, { color: b.color }), onSuccess: done });
   const del = useMutation({ mutationFn: (id: string) => api.del(`/embroidery/options/${id}`), onSuccess: done });
   const [draft, setDraft] = useState<Record<string, string>>({});
+  const selects = KIND_COLUMNS[kind].filter((c) => c.type === "select");
   return (
     <div className="emb-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="emb-modal">
-        <div className="emb-modal-h"><b>Dropdown choices</b><button className="emb-btn" onClick={onClose}>Close</button></div>
+        <div className="emb-modal-h"><b>{KIND_LABEL[kind]} · dropdown choices</b><button className="emb-btn" onClick={onClose}>Close</button></div>
         <div className="emb-lists">
-          {(Object.keys(COLUMN_LABEL) as Column[]).map((c) => (
-            <div key={c} className="emb-list">
-              <h4>{COLUMN_LABEL[c]}</h4>
-              {options.filter((o) => o.column === c).map((o) => (
+          {selects.map((c) => (
+            <div key={c.key} className="emb-list">
+              <h4>{c.label}</h4>
+              {options.filter((o) => o.column === c.key).map((o) => (
                 <div key={o.id} className="emb-list-row">
                   <input type="color" value={o.color} onChange={(e) => color.mutate({ id: o.id, color: e.target.value })} />
                   <span className="emb-pill set" style={{ background: o.color, color: ink(o.color), borderColor: o.color }}>{o.value}</span>
@@ -415,15 +457,78 @@ function ListsEditor({ options, onClose }: { options: Option[]; onClose: () => v
               ))}
               <form className="emb-list-row" onSubmit={(e) => {
                 e.preventDefault();
-                const v = (draft[c] ?? "").trim().toUpperCase();
-                if (v) add.mutate({ column: c, value: v, color: "#e5e7eb" });
-                setDraft({ ...draft, [c]: "" });
+                const v = (draft[c.key] ?? "").trim().toUpperCase();
+                if (v) add.mutate({ column: c.key, value: v, color: "#e5e7eb" });
+                setDraft({ ...draft, [c.key]: "" });
               }}>
-                <input className="emb-input" placeholder="New choice" value={draft[c] ?? ""} onChange={(e) => setDraft({ ...draft, [c]: e.target.value })} />
+                <input className="emb-input" placeholder="New choice" value={draft[c.key] ?? ""} onChange={(e) => setDraft({ ...draft, [c.key]: e.target.value })} />
                 <button className="emb-btn">Add</button>
               </form>
             </div>
           ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Work-type rules ─────────────────────────────────────────────────────────
+const RULE_KINDS = ["EMBROIDERY", "CUSTOM_DTF", "LASER", "APPAREL", "DTF_TRANSFER"] as const;
+const RULE_KIND_LABEL: Record<string, string> = { ...KIND_LABEL, DTF_TRANSFER: "DTF transfer (not tracked here)" };
+function RulesEditor({ onClose }: { onClose: () => void }) {
+  const qc = useQueryClient();
+  const rules = useQuery({ queryKey: ["embRules"], queryFn: () => api.get<{ rules: Rule[] }>("/embroidery/rules") });
+  const done = () => qc.invalidateQueries({ queryKey: ["embRules"] });
+  const add = useMutation({ mutationFn: (b: { kind: string; field: string; pattern: string }) => api.post("/embroidery/rules", b), onSuccess: done });
+  const del = useMutation({ mutationFn: (id: string) => api.del(`/embroidery/rules/${id}`), onSuccess: done });
+  const reclassify = useMutation({
+    mutationFn: () => api.post<{ changed: number }>("/embroidery/reclassify"),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["embOrders"] }); qc.invalidateQueries({ queryKey: ["embMeta"] }); },
+  });
+  const [draft, setDraft] = useState({ kind: "CUSTOM_DTF", field: "sku", pattern: "" });
+  return (
+    <div className="emb-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="emb-modal">
+        <div className="emb-modal-h"><b>Work-type rules</b><button className="emb-btn" onClick={onClose}>Close</button></div>
+        <p className="emb-dim emb-rules-help">
+          Each order item is checked against these rules from top to bottom; the first match decides its work type. "SKU" looks at the
+          product code, "Name" at the listing title; a pattern is text (or a regular expression) matched without regard to case.
+          After editing, press <b>Apply to all orders</b> to re-sort what is already here.
+        </p>
+        <table className="emb-table emb-rules">
+          <thead><tr><th>#</th><th>Work type</th><th>Looks at</th><th>Pattern</th><th /></tr></thead>
+          <tbody>
+            {(rules.data?.rules ?? []).map((r, i) => (
+              <tr key={r.id}>
+                <td className="emb-dim">{i + 1}</td>
+                <td><b>{RULE_KIND_LABEL[r.kind] ?? r.kind}</b></td>
+                <td>{r.field === "sku" ? "SKU" : "Name"}</td>
+                <td><code>{r.pattern}</code></td>
+                <td><button className="emb-link danger" onClick={() => del.mutate(r.id)}>Remove</button></td>
+              </tr>
+            ))}
+            <tr>
+              <td className="emb-dim">+</td>
+              <td>
+                <select className="emb-input" value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
+                  {RULE_KINDS.map((k) => <option key={k} value={k}>{RULE_KIND_LABEL[k]}</option>)}
+                </select>
+              </td>
+              <td>
+                <select className="emb-input" value={draft.field} onChange={(e) => setDraft({ ...draft, field: e.target.value })}>
+                  <option value="sku">SKU</option><option value="name">Name</option>
+                </select>
+              </td>
+              <td><input className="emb-input emb-rule-pattern" placeholder="e.g. MSJ  or  tumbler|coaster" value={draft.pattern} onChange={(e) => setDraft({ ...draft, pattern: e.target.value })} /></td>
+              <td><button className="emb-btn" disabled={!draft.pattern.trim() || add.isPending} onClick={() => { add.mutate({ ...draft, pattern: draft.pattern.trim() }); setDraft({ ...draft, pattern: "" }); }}>Add</button></td>
+            </tr>
+          </tbody>
+        </table>
+        <div className="emb-rules-foot">
+          <button className="emb-btn" disabled={reclassify.isPending} onClick={() => reclassify.mutate()}>
+            {reclassify.isPending ? "Applying…" : "Apply to all orders"}
+          </button>
+          {reclassify.data && <span className="emb-dim">{reclassify.data.changed} orders moved</span>}
         </div>
       </div>
     </div>

@@ -479,11 +479,26 @@ model EmbOrder {
   printStatus     String? // PRINTED, CANCELED or empty
   printedAt       DateTime?
   printedBy       String?
+  // Etsy work types on this order (EMBROIDERY, CUSTOM_DTF, LASER, APPAREL, DTF_TRANSFER, OTHER),
+  // from the EmbKindRule table over the items; a Shopify-style order can carry several
+  kinds           String[]  @default(["EMBROIDERY"])
+  // per-kind manual columns that are not real columns (config/etsyKinds.ts): {csNote, info, ...}
+  fields          Json      @default("{}")
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
   @@index([orderNumber])
   @@index([orderDate])
+}
+
+// Which Etsy work type an order item belongs to: first matching rule (by position) wins.
+model EmbKindRule {
+  id        String   @id @default(cuid())
+  kind      String // EMBROIDERY, CUSTOM_DTF, LASER, APPAREL, DTF_TRANSFER
+  field     String // "sku" | "name"
+  pattern   String // case-insensitive regular expression
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
 }
 
 // A file in the Dropbox design folder; orderNumber is read from its name, so a design
@@ -505,12 +520,13 @@ model EmbDesignFile {
 // designStatus, logoOrText, preparedBy, printStatus) with their pill colors.
 model EmbOption {
   id       String @id @default(cuid())
+  kind     String @default("EMBROIDERY") // dropdown lists are per work type
   column   String
   value    String
   color    String @default("#e5e7eb")
   position Int    @default(0)
 
-  @@unique([column, value])
+  @@unique([kind, column, value])
 }
 
 // Sync cursors (ShipStation last modifyDate, Dropbox list_folder cursor).

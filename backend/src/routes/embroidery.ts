@@ -1,12 +1,15 @@
-// Embroidery: the EMB-EMBROIDERY ORDERS sheet as a page. Orders come from ShipStation,
-// design links from Dropbox, PRINTED from a packing-slip barcode scan; the rest is manual.
+// Etsy work pages (Embroidery, Custom DTF, Laser, Apparel): one table of ShipStation orders,
+// filtered by work type (?kind=…, default EMBROIDERY). Design links from Dropbox, PRINTED from
+// a packing-slip barcode scan; the manual columns per kind are in config/etsyKinds.ts.
+// The path stays /embroidery because the EMBROIDERY role is confined to it (middleware/auth.ts).
 import { Request, Response, Router } from "express";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { requireAuth, requireEmbroidery } from "../middleware/auth";
-import { fetchByOrderNumber, ssConfigured, syncShipStation, syncStatus } from "../services/embroiderySync";
+import { fetchByOrderNumber, reclassifyAll, ssConfigured, syncShipStation, syncStatus } from "../services/embroiderySync";
 import { dbxConfigured, dbxStatus, syncDropbox, temporaryLink } from "../services/embroideryDropbox";
+import { KINDS, KIND_VIEWS, Kind, REAL_COLUMNS, isKind, manualKeys } from "../config/etsyKinds";
 
 export const embroideryRouter = Router();
 embroideryRouter.use(requireAuth, requireEmbroidery);
@@ -14,14 +17,14 @@ embroideryRouter.use(requireAuth, requireEmbroidery);
 // Express 4 doesn't catch async errors: answer 500 instead of leaving the request hanging
 type H = (req: Request, res: Response) => Promise<void>;
 const safe = (h: H) => (req: Request, res: Response) => h(req, res).catch((e) => {
-  console.error("Embroidery:", e);
+  console.error("Etsy:", e);
   if (!res.headersSent) res.status(500).json({ status: "error", message: (e as Error).message });
 });
 
-export const EMB_COLUMNS = ["customerService", "orderStatus", "designStatus", "logoOrText", "preparedBy", "printStatus"] as const;
 const PAGE = 200;
 const READY_DESIGN = "READY DESIGN";
 const CANCELED = "CANCELED";
+const kindOf = (req: Request): Kind => (isKind(req.query.kind) ? req.query.kind : isKind(req.body?.kind) ? req.body.kind : "EMBROIDERY");
 
 const userName = async (id: string) => (await prisma.user.findUnique({ where: { id }, select: { name: true } }))?.name ?? null;
 
@@ -30,25 +33,36 @@ async function withDesigns<T extends { orderNumber: string }>(orders: T[]) {
     where: { orderNumber: { in: [...new Set(orders.map((o) => o.orderNumber))] } },
     select: { id: true, name: true, orderNumber: true, uploadedAt: true }, orderBy: { uploadedAt: "asc" },
   });
-  return orders.map((o) => ({ ...o, designs: files.filter((f) => f.orderNumber === o.orderNumber) }));
+  // the same Etsy order number more than once in ShipStation = sent again with a new label
+  // (a faulty product replaced); every row of it gets a "resend" marker
+  const dups = await prisma.embOrder.groupBy({
+    by: ["orderNumber"], where: { orderNumber: { in: [...new Set(orders.map((o) => o.orderNumber))] } }, _count: { _all: true },
+  });
+  const copies = new Map(dups.map((d) => [d.orderNumber, d._count._all]));
+  return orders.map((o) => ({ ...o, designs: files.filter((f) => f.orderNumber === o.orderNumber), copies: copies.get(o.orderNumber) ?? 1 }));
 }
 
-// The floor buys every label in the morning, then embroiders: "To do" = label created
-// (ShipStation status "shipped") and not printed yet. Labels bought before the page went
-// live (EMB_TODO_FROM, a YYYY-MM-DD) were handled on the old sheet and stay out of To do.
-const TODO_FROM = new Date(`${process.env.EMB_TODO_FROM || "2026-11-01"}T00:00:00-08:00`);
+// The floor buys every label in the morning, then produces: "To do" = label created
+// (ShipStation status "shipped") and not printed yet. Labels bought before a page went live
+// were handled elsewhere and stay out of To do: EMB_TODO_FROM (YYYY-MM-DD) for every kind,
+// EMB_TODO_FROM_<KIND> (e.g. EMB_TODO_FROM_LASER) for one kind.
+const todoFrom = (kind: Kind) => new Date(`${process.env[`EMB_TODO_FROM_${kind}`] || process.env.EMB_TODO_FROM || "2026-11-01"}T00:00:00-08:00`);
 const notDone: Prisma.EmbOrderWhereInput = { OR: [{ printStatus: null }, { printStatus: { notIn: ["PRINTED", "CANCELED"] } }] };
-const VIEW_WHERE: Record<string, Prisma.EmbOrderWhereInput> = {
-  todo: { AND: [notDone, { ssStatus: "shipped", shippedAt: { gte: TODO_FROM } }] },
-  nolabel: { AND: [notDone, { ssStatus: { notIn: ["shipped", "cancelled"] } }] },
-  // a ready-made design needs no file in Dropbox
-  nodesign: { AND: [notDone, { OR: [{ ssStatus: "shipped", shippedAt: { gte: TODO_FROM } }, { ssStatus: { notIn: ["shipped", "cancelled"] } }] },
-    { OR: [{ designStatus: null }, { designStatus: { not: READY_DESIGN } }] }] },
-  printed: { printStatus: "PRINTED" },
-  labelled: { ssStatus: "shipped" },
-  cancelled: { OR: [{ ssStatus: "cancelled" }, { printStatus: "CANCELED" }, { orderStatus: "CANCELED" }] },
-  all: {},
+const baseView = (kind: Kind): Record<string, Prisma.EmbOrderWhereInput> => {
+  const from = todoFrom(kind);
+  return {
+    todo: { AND: [notDone, { ssStatus: "shipped", shippedAt: { gte: from } }] },
+    nolabel: { AND: [notDone, { ssStatus: { notIn: ["shipped", "cancelled"] } }] },
+    // a ready-made design needs no file in Dropbox
+    nodesign: { AND: [notDone, { OR: [{ ssStatus: "shipped", shippedAt: { gte: from } }, { ssStatus: { notIn: ["shipped", "cancelled"] } }] },
+      { OR: [{ designStatus: null }, { designStatus: { not: READY_DESIGN } }] }] },
+    printed: { printStatus: "PRINTED" },
+    labelled: { ssStatus: "shipped" },
+    cancelled: { OR: [{ ssStatus: "cancelled" }, { printStatus: "CANCELED" }, { orderStatus: "CANCELED" }] },
+    all: {},
+  };
 };
+const viewWhere = (kind: Kind, view: string): Prisma.EmbOrderWhereInput => ({ AND: [{ kinds: { has: kind } }, baseView(kind)[view]] });
 const OLDEST_FIRST = new Set(["todo", "nolabel", "nodesign"]);
 
 // Column-header sorting (?sort=<key>&dir=asc|desc). Empty manual values sort last either way.
@@ -66,20 +80,23 @@ const SORT_BY: Record<string, (dir: Dir) => Prisma.EmbOrderOrderByWithRelationIn
   logoOrText: (dir) => [{ logoOrText: nullsLast(dir) }],
   printStatus: (dir) => [{ printStatus: nullsLast(dir) }],
   preparedBy: (dir) => [{ preparedBy: nullsLast(dir) }],
+  printDate: (dir) => [{ printedAt: nullsLast(dir) }],
   // label created: shipped (YES) / cancelled / awaiting, then by the ship-by date
   label: (dir) => [{ ssStatus: dir }, { shipByDate: nullsLast(dir) }],
 };
 
 embroideryRouter.get("/orders", safe(async (req, res) => {
+  const kind = kindOf(req);
   const q = String(req.query.q ?? "").trim();
-  const view = VIEW_WHERE[String(req.query.view)] ? String(req.query.view) : "todo";
+  const views = KIND_VIEWS[kind];
+  const view = views.includes(String(req.query.view)) ? String(req.query.view) : "todo";
   const shop = String(req.query.shop ?? "").trim();
   const page = Math.max(1, Number(req.query.page) || 1);
   const sort = String(req.query.sort ?? "");
   const dir: Dir = req.query.dir === "desc" ? "desc" : "asc";
   const where: Prisma.EmbOrderWhereInput = {
     AND: [
-      VIEW_WHERE[view],
+      viewWhere(kind, view),
       shop ? { shopName: shop } : {},
       q ? { OR: [
         { orderNumber: { contains: q } },
@@ -114,17 +131,21 @@ embroideryRouter.get("/orders", safe(async (req, res) => {
   res.json({ status: "success", total, pageSize: PAGE, orders: await withDesigns(orders) });
 }));
 
-embroideryRouter.get("/meta", safe(async (_req, res) => {
-  const [options, shops, todo, nolabel] = await Promise.all([
-    prisma.embOption.findMany({ orderBy: [{ column: "asc" }, { position: "asc" }, { value: "asc" }] }),
-    prisma.embOrder.findMany({ distinct: ["shopName"], select: { shopName: true }, orderBy: { shopName: "asc" } }),
-    prisma.embOrder.count({ where: VIEW_WHERE.todo }),
-    prisma.embOrder.count({ where: VIEW_WHERE.nolabel }),
+embroideryRouter.get("/meta", safe(async (req, res) => {
+  const kind = kindOf(req);
+  const [options, shops, todo, nolabel, kindCounts] = await Promise.all([
+    prisma.embOption.findMany({ where: { kind }, orderBy: [{ column: "asc" }, { position: "asc" }, { value: "asc" }] }),
+    prisma.embOrder.findMany({ where: { kinds: { has: kind } }, distinct: ["shopName"], select: { shopName: true }, orderBy: { shopName: "asc" } }),
+    prisma.embOrder.count({ where: viewWhere(kind, "todo") }),
+    prisma.embOrder.count({ where: viewWhere(kind, "nolabel") }),
+    // To do per work type, for the sidebar / tabs
+    Promise.all(KINDS.map(async (k) => [k, await prisma.embOrder.count({ where: viewWhere(k, "todo") })] as const)),
   ]);
   res.json({
-    status: "success", options,
+    status: "success", kind, options,
     shops: shops.map((s) => s.shopName).filter(Boolean),
     counts: { todo, nolabel },
+    todoByKind: Object.fromEntries(kindCounts),
     // ShipStation has no direct order link; its order search by number is the closest.
     // The ship## host differs per account: SS_WEB_URL (e.g. https://ship11.shipstation.com).
     ssWebUrl: (process.env.SS_WEB_URL || "https://ship.shipstation.com").replace(/\/+$/, ""),
@@ -136,26 +157,36 @@ embroideryRouter.get("/meta", safe(async (_req, res) => {
 }));
 
 const Patch = z.object({
-  field: z.enum([...EMB_COLUMNS, "note"]),
-  value: z.string().max(500).nullable(),
+  field: z.string().min(1).max(40),
+  value: z.string().max(4000).nullable(),
 });
 embroideryRouter.patch("/orders/:id", safe(async (req, res) => {
+  const kind = kindOf(req);
   const p = Patch.safeParse(req.body);
-  if (!p.success) { res.status(400).json({ status: "error", message: "Invalid field" }); return; }
+  if (!p.success || (p.data.field !== "note" && !manualKeys(kind).has(p.data.field))) { res.status(400).json({ status: "error", message: "Invalid field" }); return; }
+  const field = p.data.field;
   const value = p.data.value?.trim() || null;
-  const prev = await prisma.embOrder.findUnique({ where: { id: req.params.id }, select: { orderStatus: true, printStatus: true } });
+  const prev = await prisma.embOrder.findUnique({ where: { id: req.params.id }, select: { orderStatus: true, printStatus: true, fields: true } });
   if (!prev) { res.status(404).json({ status: "error", message: "Order not found" }); return; }
-  const data: Prisma.EmbOrderUpdateInput = { [p.data.field]: value };
-  if (p.data.field === "printStatus") {
+  const data: Prisma.EmbOrderUpdateInput = {};
+  if (field === "note" || REAL_COLUMNS.has(field)) {
+    Object.assign(data, { [field]: value });
+  } else {
+    // a per-kind column that isn't a real column: merge into the JSON bag
+    const bag = { ...((prev.fields as Record<string, unknown>) ?? {}) };
+    if (value === null) delete bag[field]; else bag[field] = value;
+    data.fields = bag as Prisma.InputJsonValue;
+  }
+  if (field === "printStatus") {
     Object.assign(data, value === "PRINTED" ? { printedAt: new Date(), printedBy: await userName(req.user!.id) } : { printedAt: null, printedBy: null });
   }
   // CANCELED is one state: set (or cleared) in order status or print status, the other follows
-  const twin = p.data.field === "orderStatus" ? "printStatus" : p.data.field === "printStatus" ? "orderStatus" : null;
+  const twin = field === "orderStatus" ? "printStatus" : field === "printStatus" ? "orderStatus" : null;
   if (twin) {
     if (value === CANCELED) {
       data[twin] = CANCELED;
       if (twin === "printStatus") Object.assign(data, { printedAt: null, printedBy: null });
-    } else if (prev[p.data.field as "orderStatus" | "printStatus"] === CANCELED && prev[twin] === CANCELED) {
+    } else if (prev[field as "orderStatus" | "printStatus"] === CANCELED && prev[twin] === CANCELED) {
       data[twin] = null;
     }
   }
@@ -163,7 +194,7 @@ embroideryRouter.patch("/orders/:id", safe(async (req, res) => {
   res.json({ status: "success", order: (await withDesigns([order]))[0] });
 }));
 
-/** Packing-slip barcode → PRINTED. */
+/** Packing-slip barcode → PRINTED (any work type). */
 embroideryRouter.post("/scan", safe(async (req, res) => {
   const raw = String(req.body?.code ?? "").trim();
   // ShipStation's own "Scan to View" barcode ([Barcode] on a packing slip) reads ^#^<orderId>^
@@ -177,7 +208,7 @@ embroideryRouter.post("/scan", safe(async (req, res) => {
   if (!orders.length) {
     // scanned before the next sync picked it up
     try { if (await fetchByOrderNumber(code)) orders = await find(); }
-    catch (e) { console.warn("Embroidery scan lookup:", (e as Error).message); }
+    catch (e) { console.warn("Etsy scan lookup:", (e as Error).message); }
   }
   if (!orders.length) { res.json({ status: "success", result: "unknown", code }); return; }
   const o = orders[0];
@@ -191,14 +222,16 @@ embroideryRouter.post("/scan", safe(async (req, res) => {
   res.json({ status: "success", result: o.ssStatus === "cancelled" ? "cancelled" : "printed", code, order: updated });
 }));
 
-const Opt = z.object({ column: z.enum(EMB_COLUMNS), value: z.string().trim().min(1).max(60), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() });
+// ── Dropdown choices (per kind + column) ─────────────────────────────────────
+const Opt = z.object({ column: z.string().min(1).max(40), value: z.string().trim().min(1).max(60), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() });
 embroideryRouter.post("/options", safe(async (req, res) => {
+  const kind = kindOf(req);
   const p = Opt.safeParse(req.body);
-  if (!p.success) { res.status(400).json({ status: "error", message: "Invalid option" }); return; }
-  const position = await prisma.embOption.count({ where: { column: p.data.column } });
+  if (!p.success || !manualKeys(kind).has(p.data.column)) { res.status(400).json({ status: "error", message: "Invalid option" }); return; }
+  const position = await prisma.embOption.count({ where: { kind, column: p.data.column } });
   const option = await prisma.embOption.upsert({
-    where: { column_value: { column: p.data.column, value: p.data.value } },
-    create: { ...p.data, position },
+    where: { kind_column_value: { kind, column: p.data.column, value: p.data.value } },
+    create: { kind, ...p.data, position },
     update: p.data.color ? { color: p.data.color } : {},
   });
   res.json({ status: "success", option });
@@ -214,6 +247,36 @@ embroideryRouter.patch("/options/:id", safe(async (req, res) => {
 embroideryRouter.delete("/options/:id", safe(async (req, res) => {
   await prisma.embOption.delete({ where: { id: req.params.id } }).catch(() => null);
   res.json({ status: "success" });
+}));
+
+// ── Work-type rules (which item is embroidery / custom DTF / laser / apparel) ─
+embroideryRouter.get("/rules", safe(async (_req, res) => {
+  res.json({ status: "success", rules: await prisma.embKindRule.findMany({ orderBy: [{ position: "asc" }, { createdAt: "asc" }] }) });
+}));
+const RuleIn = z.object({ kind: z.enum(["EMBROIDERY", "CUSTOM_DTF", "LASER", "APPAREL", "DTF_TRANSFER"]), field: z.enum(["sku", "name"]), pattern: z.string().trim().min(1).max(300), position: z.number().int().optional() });
+embroideryRouter.post("/rules", safe(async (req, res) => {
+  const p = RuleIn.safeParse(req.body);
+  if (!p.success) { res.status(400).json({ status: "error", message: "Invalid rule" }); return; }
+  try { new RegExp(p.data.pattern, "i"); } catch { res.status(400).json({ status: "error", message: "Invalid pattern" }); return; }
+  const position = p.data.position ?? (((await prisma.embKindRule.aggregate({ _max: { position: true } }))._max.position ?? 0) + 10);
+  const rule = await prisma.embKindRule.create({ data: { ...p.data, position } });
+  res.json({ status: "success", rule });
+}));
+embroideryRouter.patch("/rules/:id", safe(async (req, res) => {
+  const p = RuleIn.partial().safeParse(req.body);
+  if (!p.success) { res.status(400).json({ status: "error", message: "Invalid rule" }); return; }
+  if (p.data.pattern) { try { new RegExp(p.data.pattern, "i"); } catch { res.status(400).json({ status: "error", message: "Invalid pattern" }); return; } }
+  const rule = await prisma.embKindRule.update({ where: { id: req.params.id }, data: p.data }).catch(() => null);
+  if (!rule) { res.status(404).json({ status: "error", message: "Rule not found" }); return; }
+  res.json({ status: "success", rule });
+}));
+embroideryRouter.delete("/rules/:id", safe(async (req, res) => {
+  await prisma.embKindRule.delete({ where: { id: req.params.id } }).catch(() => null);
+  res.json({ status: "success" });
+}));
+/** Apply the rules again to every stored order (after editing them). */
+embroideryRouter.post("/reclassify", safe(async (_req, res) => {
+  res.json({ status: "success", changed: await reclassifyAll() });
 }));
 
 /** An order that the sync skipped (or hasn't reached yet): pull it from ShipStation by number. */

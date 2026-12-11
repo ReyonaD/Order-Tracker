@@ -54,8 +54,15 @@ a:hover { text-decoration: underline; }
   background: #1c2128;
   color: #cdd9e5;
   overflow-y: auto;
+  /* the same inner width whether or not the menu is long enough to scroll (Shopify vs Etsy side) */
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: #444c56 #1c2128;
   flex-shrink: 0;
 }
+.sidebar::-webkit-scrollbar { width: 8px; }
+.sidebar::-webkit-scrollbar-thumb { background: #444c56; border-radius: 4px; }
+.sidebar::-webkit-scrollbar-track { background: #1c2128; }
 .sidebar-brand {
   padding: 16px;
   font-weight: 700;
@@ -1203,3 +1210,18 @@ tr.fin-unpriced td { background: #fff8e6; }
 @media (max-width: 720px) { .om-cols { grid-template-columns: 1fr; } }
 
 .sidebar-item.sidebar-sub { padding-left: 30px; font-size: 13px; }
+
+/* ---- Shopify / Etsy platform switch (top of the sidebar) ---- */
+.platform-switch { display: flex; gap: 4px; padding: 10px 12px; border-bottom: 1px solid #30363d; }
+.platform-switch button { flex: 1; height: 28px; border: 1px solid #30363d; border-radius: 6px; background: #22272e; color: #adbac7; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
+.platform-switch button:hover { background: #2d333b; color: #fff; }
+.platform-switch button.on { background: #cdd9e5; border-color: #cdd9e5; color: #1c2128; }
+.platform-tag { display: inline-block; margin-right: 10px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; vertical-align: middle; }
+.platform-tag.shopify { background: #dcfce7; color: #166534; }
+.platform-tag.etsy { background: #ffedd5; color: #9a3412; }
+
+/* ---- Classic / Liquid theme toggle (top bar) ---- */
+.theme-toggle { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px 0 7px; border: 1px solid #d0d7de; border-radius: 6px; background: #fff; color: #57606a; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.theme-toggle:hover { border-color: #1f6feb; color: #1f6feb; }
+.theme-toggle-dot { width: 9px; height: 9px; border-radius: 50%; background: #c8ccd1; }
+.theme-toggle.on .theme-toggle-dot { background: #1f6feb; }

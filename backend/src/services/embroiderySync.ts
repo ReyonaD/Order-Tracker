@@ -1,17 +1,14 @@
-// Embroidery orders from ShipStation (API v1). Every few minutes: fetch the orders
-// modified since the last run, keep those with an "Embroidered/Embroidery" item.
-// ShipStation dates have no offset and are Pacific time.
+// Etsy orders from ShipStation (API v1). Every few minutes: fetch the orders modified since
+// the last run and store each one tagged with its work types (EMBROIDERY, CUSTOM_DTF, LASER,
+// APPAREL, DTF_TRANSFER, OTHER) from the EmbKindRule table. ShipStation dates have no
+// offset and are Pacific time.
 import { DateTime } from "luxon";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
+import { Kind, isKind } from "../config/etsyKinds";
 
 const SS_BASE = "https://ssapi.shipstation.com";
 const SS_TZ = "America/Los_Angeles";
-// an item is embroidery when its listing title says so, or its SKU carries the EMB tag
-// (the same listing can have an "Applique…" title in one shop and "…Embroidered…" in another)
-const EMB_RE = /embroider/i;
-const EMB_SKU_RE = /\bEMB\b/;
-const isEmb = (i: SsItem) => EMB_RE.test(i.name ?? "") || EMB_SKU_RE.test(i.sku ?? "");
 const CURSOR_KEY = "ss_modify_since";
 const BACKFILL_DAYS = 30;
 const OVERLAP_MIN = 10;
@@ -32,7 +29,7 @@ async function ssGet<T>(path: string): Promise<T> {
   }
 }
 
-interface SsItem { name: string | null; sku: string | null; quantity: number; imageUrl: string | null; options: { name: string; value: string }[] | null }
+interface SsItem { name: string | null; sku: string | null; quantity: number; unitPrice: number | null; imageUrl: string | null; options: { name: string; value: string }[] | null }
 interface SsOrder {
   orderId: number; orderNumber: string; orderDate: string; paymentDate: string | null; shipByDate: string | null;
   modifyDate: string; orderStatus: string; shipDate: string | null; shipTo: { name: string | null } | null;
@@ -45,7 +42,7 @@ const ssDate = (s: string | null | undefined) => {
   return d.isValid ? d.toJSDate() : null;
 };
 
-/** The sheet's product names, from an embroidered item's title. */
+/** The sheet's product names, from an item's title. */
 export function productType(name: string): string {
   const n = name.toLowerCase();
   if (/\bpolo\b/.test(n)) return "SHIRT-POLO";
@@ -57,9 +54,44 @@ export function productType(name: string): string {
   if (/\bhat\b|\bcap\b|beanie/.test(n)) return "HAT";
   if (/blanket/.test(n)) return "BLANKET";
   if (/wall art|hoop/.test(n)) return "WALL ART";
+  if (/patch/.test(n)) return "PATCH";
+  if (/clipboard/.test(n)) return "CLIPBOARD";
+  if (/wallet/.test(n)) return "WALLET";
+  if (/ornament/.test(n)) return "ORNAMENT";
+  if (/mirror/.test(n)) return "MIRROR";
+  if (/jewelry/.test(n)) return "JEWELRY CASE";
   if (/shirt|\btee\b/.test(n)) return "Shirt";
   return "OTHER";
 }
+
+// ── Work-type rules ──────────────────────────────────────────────────────────
+interface Rule { kind: Kind; field: "sku" | "name"; re: RegExp }
+let rules: Rule[] = [];
+let rulesAt = 0;
+export async function loadRules(force = false): Promise<Rule[]> {
+  if (!force && rules.length && Date.now() - rulesAt < 60_000) return rules;
+  const rows = await prisma.embKindRule.findMany({ orderBy: [{ position: "asc" }, { createdAt: "asc" }] });
+  const next: Rule[] = [];
+  for (const r of rows) {
+    if (!isKind(r.kind) || (r.field !== "sku" && r.field !== "name")) continue;
+    try { next.push({ kind: r.kind, field: r.field, re: new RegExp(r.pattern, "i") }); } catch { /* a bad pattern is skipped */ }
+  }
+  rules = next; rulesAt = Date.now();
+  return rules;
+}
+/** First matching rule wins; nothing matches → OTHER. */
+export function classifyItem(name: string | null | undefined, sku: string | null | undefined, rs: Rule[] = rules): Kind {
+  for (const r of rs) if (r.re.test((r.field === "sku" ? sku : name) ?? "")) return r.kind;
+  return "OTHER";
+}
+/** The order's kinds = its items' kinds; OTHER only when nothing else matched. */
+export function orderKinds(itemKinds: Kind[]): Kind[] {
+  const set = new Set(itemKinds);
+  if (set.size > 1) set.delete("OTHER");
+  return set.size ? [...set] : ["OTHER"];
+}
+// Discounts and other negative lines are not products
+const isProductLine = (i: { name: string | null; unitPrice?: number | null }) => (i.name ?? "") !== "Discount" && (i.unitPrice ?? 0) >= 0;
 
 let storeNames = new Map<number, string>();
 let storesAt = 0;
@@ -73,15 +105,17 @@ async function shopName(storeId: number | null | undefined) {
   return storeNames.get(storeId) ?? null;
 }
 
-/** Insert/update one ShipStation order. Returns false when it has no embroidered item. */
-export async function upsertSsOrder(o: SsOrder): Promise<boolean> {
-  const emb = o.items.filter(isEmb);
-  if (!emb.length) return false;
-  const products = [...new Set(emb.map((i) => productType(i.name ?? "")))].join(", ");
-  const items = emb.map((i) => ({
+/** Insert/update one ShipStation order. Returns its kinds. */
+export async function upsertSsOrder(o: SsOrder): Promise<Kind[]> {
+  const rs = await loadRules();
+  const lines = o.items.filter(isProductLine);
+  const items = lines.map((i) => ({
     name: i.name, sku: i.sku, quantity: i.quantity, imageUrl: i.imageUrl,
     options: (i.options ?? []).map((p) => ({ name: p.name, value: p.value })),
+    kind: classifyItem(i.name, i.sku, rs),
   }));
+  const kinds = orderKinds(items.map((i) => i.kind));
+  const products = [...new Set(lines.map((i) => productType(i.name ?? "")))].join(", ");
   const data = {
     orderNumber: o.orderNumber,
     storeId: o.advancedOptions?.storeId ?? null,
@@ -94,6 +128,7 @@ export async function upsertSsOrder(o: SsOrder): Promise<boolean> {
     customerName: o.shipTo?.name ?? null,
     products,
     items: items as Prisma.InputJsonValue,
+    kinds,
     ssModifiedAt: ssDate(o.modifyDate),
   };
   const prev = await prisma.embOrder.findUnique({ where: { ssOrderId: o.orderId }, select: { printStatus: true, orderStatus: true } });
@@ -108,7 +143,24 @@ export async function upsertSsOrder(o: SsOrder): Promise<boolean> {
     create: { ssOrderId: o.orderId, ...data, ...cancel },
     update: { ...data, ...cancel },
   });
-  return true;
+  return kinds;
+}
+
+/** Re-run the rules over the stored items (after a rule change); returns how many orders changed. */
+export async function reclassifyAll(): Promise<number> {
+  const rs = await loadRules(true);
+  let changed = 0;
+  const orders = await prisma.embOrder.findMany({ select: { id: true, items: true, kinds: true } });
+  for (const o of orders) {
+    const items = (Array.isArray(o.items) ? o.items : []) as { name: string | null; sku: string | null; kind?: string }[];
+    const next = items.map((i) => ({ ...i, kind: classifyItem(i.name, i.sku, rs) }));
+    const kinds = orderKinds(next.map((i) => i.kind));
+    const same = kinds.length === o.kinds.length && kinds.every((k) => o.kinds.includes(k)) && next.every((i, n) => i.kind === items[n]?.kind);
+    if (same) continue;
+    await prisma.embOrder.update({ where: { id: o.id }, data: { kinds, items: next as Prisma.InputJsonValue } });
+    changed++;
+  }
+  return changed;
 }
 
 let running = false;
@@ -131,7 +183,7 @@ export async function syncShipStation(): Promise<void> {
         `/orders?modifyDateStart=${encodeURIComponent(sinceStr)}&sortBy=ModifyDate&sortDir=ASC&pageSize=500&page=${page}`);
       for (const o of r.orders) {
         fetched++;
-        if (await upsertSsOrder(o)) embroidery++;
+        if ((await upsertSsOrder(o)).includes("EMBROIDERY")) embroidery++;
         if (o.modifyDate > maxModify) maxModify = o.modifyDate;
       }
       if (page >= r.pages) break;
@@ -140,17 +192,17 @@ export async function syncShipStation(): Promise<void> {
     lastRun = { at: new Date(), fetched, embroidery, error: null };
   } catch (e) {
     lastRun = { at: new Date(), fetched, embroidery, error: (e as Error).message };
-    console.warn("Embroidery ShipStation sync:", (e as Error).message);
+    console.warn("Etsy ShipStation sync:", (e as Error).message);
   } finally {
     running = false;
   }
 }
 
-/** A scanned order number that isn't here yet: ask ShipStation directly. */
+/** A scanned/searched order number that isn't here yet: ask ShipStation directly. */
 export async function fetchByOrderNumber(orderNumber: string): Promise<boolean> {
   if (!ssConfigured()) return false;
   const r = await ssGet<{ orders: SsOrder[] }>(`/orders?orderNumber=${encodeURIComponent(orderNumber)}`);
   let found = false;
-  for (const o of r.orders) if (o.orderNumber === orderNumber && (await upsertSsOrder(o))) found = true;
+  for (const o of r.orders) if (o.orderNumber === orderNumber) { await upsertSsOrder(o); found = true; }
   return found;
 }

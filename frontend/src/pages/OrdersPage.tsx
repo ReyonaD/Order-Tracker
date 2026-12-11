@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, qs } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { Dropdowns, FacetSelection, FacetsResponse, FilterCond, OrdersResponse, PermissionsMatrix, Role, AdminUser } from "../types";
 import { VIEWS } from "../views";
-import Sidebar from "../components/Sidebar";
+import Sidebar, { Platform, platformOf } from "../components/Sidebar";
+import { ThemeToggle } from "../theme";
 import FacetPanel from "../components/FacetPanel";
 import OrdersTable from "../components/OrdersTable";
 import ReportsPanel from "../components/ReportsPanel";
@@ -17,10 +18,20 @@ import ChasePanel from "../components/ChasePanel";
 import FloorQueuePanel from "../components/FloorQueuePanel";
 import StockPanel from "../components/stock/StockPanel";
 import EmbroideryPanel from "../components/embroidery/EmbroideryPanel";
+import { KIND_LABEL, VIEW_KIND } from "../components/embroidery/kinds";
 
 export default function OrdersPage() {
   const { user, logout } = useAuth();
-  const [activeView, setActiveView] = useState("all");
+  // Shopify / Etsy: the sidebar shows one platform's pages at a time; the last choice is remembered per browser
+  const [platform, setPlatformState] = useState<Platform>(() => (localStorage.getItem("ot_platform") === "etsy" ? "etsy" : "shopify"));
+  const [activeView, setActiveView] = useState(() => (localStorage.getItem("ot_platform") === "etsy" ? "embroidery" : "all"));
+  // switching back to Shopify returns to the page that was open there
+  const lastShopifyView = useRef("all");
+  const setPlatform = (p: Platform) => {
+    setPlatformState(p);
+    try { localStorage.setItem("ot_platform", p); } catch { /* private window */ }
+    setActiveView(p === "etsy" ? "embroidery" : lastShopifyView.current);
+  };
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const emptyFacet: FacetSelection = { month: "", day: "", store: "", pickup: "" };
@@ -55,9 +66,10 @@ export default function OrdersPage() {
   // a tab the previewed role can't open falls back to All Orders
   useEffect(() => {
     const allowed: Record<string, boolean> = {
-      reports: canReports, sheets: canSheets, staff: canStaff, finance: canFinance, purchases: canFinance, embroidery: canEmbroidery,
+      reports: canReports, sheets: canSheets, staff: canStaff, finance: canFinance, purchases: canFinance,
+      ...Object.fromEntries(Object.keys(VIEW_KIND).map((v) => [v, canEmbroidery])),
     };
-    if (allowed[activeView] === false) setActiveView("all");
+    if (allowed[activeView] === false) { setActiveView("all"); setPlatformState("shopify"); }
   }, [activeView, canReports, canSheets, canStaff, canFinance, canEmbroidery]);
   const isReports = activeView === "reports";
   const isSheets = activeView === "sheets";
@@ -67,7 +79,8 @@ export default function OrdersPage() {
   const isChase = activeView === "chase";
   const isFloor = activeView === "floor";
   const isStock = activeView === "stock";
-  const isEmbroidery = activeView === "embroidery";
+  const etsyKind = VIEW_KIND[activeView];
+  const isEmbroidery = !!etsyKind;
   const isPanel = isReports || isSheets || isStaff || isFinance || isPurchases || isChase || isFloor || isStock || isEmbroidery || embroideryOnly;
   const view = useMemo(() => VIEWS.find((v) => v.key === activeView) ?? VIEWS[0], [activeView]);
 
@@ -139,8 +152,11 @@ export default function OrdersPage() {
         canEmbroidery={canEmbroidery}
         canFinance={canFinance}
         embroideryOnly={embroideryOnly}
+        platform={embroideryOnly ? "etsy" : platform}
+        onPlatform={setPlatform}
         onSelect={(k) => {
           setActiveView(k);
+          if (platformOf(k) === "shopify") lastShopifyView.current = k;
           setFacet(emptyFacet);
           setPage(1);
         }}
@@ -180,7 +196,7 @@ export default function OrdersPage() {
 
       <div className="main">
         <header className="topbar">
-          <div className="topbar-title">{isReports ? "Reports" : isSheets ? "Sheets" : isStaff ? "Staff" : isFinance ? "Finance" : isPurchases ? "Purchases" : isStock ? "Stock Inventory" : isEmbroidery || embroideryOnly ? "Embroidery" : view.label}</div>
+          <div className="topbar-title"><span className={`platform-tag ${embroideryOnly || platform === "etsy" ? "etsy" : "shopify"}`}>{embroideryOnly || platform === "etsy" ? "Etsy" : "Shopify"}</span>{isChase ? "Chase list" : isFloor ? "Floor queue" : isReports ? "Reports" : isSheets ? "Sheets" : isStaff ? "Staff" : isFinance ? "Finance" : isPurchases ? "Purchases" : isStock ? "Stock Inventory" : etsyKind ? KIND_LABEL[etsyKind] : embroideryOnly ? "Embroidery" : view.label}</div>
           {!isPanel && (
             <>
               <input
@@ -227,6 +243,7 @@ export default function OrdersPage() {
             </label>
           )}
           <div className="user-box">
+            <ThemeToggle />
             {isAdmin && (
               <Link className="link-btn" to="/admin">
                 Admin
@@ -253,7 +270,7 @@ export default function OrdersPage() {
         )}
 
         {embroideryOnly ? (
-          <EmbroideryPanel />
+          <EmbroideryPanel kind={etsyKind ?? "EMBROIDERY"} />
         ) : isReports && canReports ? (
           <ReportsPanel />
         ) : isSheets && canSheets ? (
@@ -268,8 +285,8 @@ export default function OrdersPage() {
           <ChasePanel isAdmin={user?.role === "ADMIN"} />
         ) : isStock ? (
           <StockPanel />
-        ) : isEmbroidery && canEmbroidery ? (
-          <EmbroideryPanel />
+        ) : etsyKind && canEmbroidery ? (
+          <EmbroideryPanel kind={etsyKind} />
         ) : isFloor ? (
           <FloorQueuePanel onOpenInOrders={(code) => { setActiveView("all"); setFacet(emptyFacet); setStatusFilter(""); setSearch(code); setPage(1); }} />
         ) : (

@@ -1,8 +1,17 @@
 import { VIEWS, GROUP_LABELS, ViewDef } from "../views";
+import { KIND_ICON, KIND_LABEL, KIND_VIEW, Kind } from "./embroidery/kinds";
+
+// The app is split by sales platform. Everything built so far is the Shopify / DTF
+// business; the Etsy side starts with Embroidery and grows as more Etsy work moves here.
+export type Platform = "shopify" | "etsy";
+export const ETSY_VIEWS = new Set(Object.values(KIND_VIEW));
+export const platformOf = (view: string): Platform => (ETSY_VIEWS.has(view) ? "etsy" : "shopify");
 
 interface Props {
   activeView: string;
   onSelect: (key: string) => void;
+  platform: Platform;
+  onPlatform: (p: Platform) => void;
   canReports?: boolean;
   canSheets?: boolean;
   canStaff?: boolean;
@@ -14,14 +23,35 @@ interface Props {
 
 const GROUP_ORDER: ViewDef["group"][] = ["all", "stores", "production", "deadline", "status"];
 
-export default function Sidebar({ activeView, onSelect, canReports, canSheets, canStaff, canEmbroidery, canFinance, embroideryOnly }: Props) {
-  if (embroideryOnly) {
+export default function Sidebar({ activeView, onSelect, platform, onPlatform, canReports, canSheets, canStaff, canEmbroidery, canFinance, embroideryOnly }: Props) {
+  const item = (key: string, label: string, extra = "") => (
+    <button className={`sidebar-item sidebar-reports ${extra} ${activeView === key ? "active" : ""}`} onClick={() => onSelect(key)}>
+      {label}
+    </button>
+  );
+  // the Etsy side exists only for accounts that can open something there
+  const showEtsy = !!canEmbroidery;
+  const switcher = (
+    <div className="platform-switch" role="tablist" aria-label="Platform">
+      {!embroideryOnly && (
+        <button role="tab" aria-selected={platform === "shopify"} className={platform === "shopify" ? "on" : ""} onClick={() => onPlatform("shopify")}>Shopify</button>
+      )}
+      {showEtsy && (
+        <button role="tab" aria-selected={platform === "etsy"} className={platform === "etsy" ? "on" : ""} onClick={() => onPlatform("etsy")}>Etsy</button>
+      )}
+    </div>
+  );
+
+  if (embroideryOnly || platform === "etsy") {
     return (
       <aside className="sidebar">
         <div className="sidebar-brand">Order Tracker</div>
+        {switcher}
         <nav>
           <div className="sidebar-group">
-            <button className="sidebar-item sidebar-reports active">🧵 Embroidery</button>
+            {canEmbroidery && (Object.keys(KIND_VIEW) as Kind[]).map((k) => (
+              <span key={k}>{item(KIND_VIEW[k], `${KIND_ICON[k]} ${KIND_LABEL[k]}`)}</span>
+            ))}
           </div>
         </nav>
       </aside>
@@ -30,75 +60,18 @@ export default function Sidebar({ activeView, onSelect, canReports, canSheets, c
   return (
     <aside className="sidebar">
       <div className="sidebar-brand">Order Tracker</div>
+      {switcher}
       <nav>
         <div className="sidebar-group">
-            {/* Chase list is production-critical: everyone sees it. */}
-            <button
-              className={`sidebar-item sidebar-reports ${activeView === "chase" ? "active" : ""}`}
-              onClick={() => onSelect("chase")}
-            >
-              🔥 Chase list
-            </button>
-            <button
-              className={`sidebar-item sidebar-reports ${activeView === "floor" ? "active" : ""}`}
-              onClick={() => onSelect("floor")}
-            >
-              🖨 Floor queue
-            </button>
-            {canEmbroidery && (
-              <button
-                className={`sidebar-item sidebar-reports ${activeView === "embroidery" ? "active" : ""}`}
-                onClick={() => onSelect("embroidery")}
-              >
-                🧵 Embroidery
-              </button>
-            )}
-            <button
-              className={`sidebar-item sidebar-reports ${activeView === "stock" ? "active" : ""}`}
-              onClick={() => onSelect("stock")}
-            >
-              📦 Stock Inventory
-            </button>
-            {canReports && (
-              <button
-                className={`sidebar-item sidebar-reports ${activeView === "reports" ? "active" : ""}`}
-                onClick={() => onSelect("reports")}
-              >
-                📊 Reports
-              </button>
-            )}
-            {canSheets && (
-              <button
-                className={`sidebar-item sidebar-reports ${activeView === "sheets" ? "active" : ""}`}
-                onClick={() => onSelect("sheets")}
-              >
-                🧾 Sheets
-              </button>
-            )}
-            {canStaff && (
-              <button
-                className={`sidebar-item sidebar-reports ${activeView === "staff" ? "active" : ""}`}
-                onClick={() => onSelect("staff")}
-              >
-                👥 Staff
-              </button>
-            )}
-            {canFinance && (
-              <button
-                className={`sidebar-item sidebar-reports ${activeView === "finance" ? "active" : ""}`}
-                onClick={() => onSelect("finance")}
-              >
-                💰 Finance
-              </button>
-            )}
-            {canFinance && (
-              <button
-                className={`sidebar-item sidebar-reports sidebar-sub ${activeView === "purchases" ? "active" : ""}`}
-                onClick={() => onSelect("purchases")}
-              >
-                🧾 Purchases
-              </button>
-            )}
+          {/* Chase list is production-critical: everyone sees it. */}
+          {item("chase", "🔥 Chase list")}
+          {item("floor", "🖨 Floor queue")}
+          {item("stock", "📦 Stock Inventory")}
+          {canReports && item("reports", "📊 Reports")}
+          {canSheets && item("sheets", "🧾 Sheets")}
+          {canStaff && item("staff", "👥 Staff")}
+          {canFinance && item("finance", "💰 Finance")}
+          {canFinance && item("purchases", "🧾 Purchases", "sidebar-sub")}
         </div>
         {GROUP_ORDER.map((group) => {
           const items = VIEWS.filter((v) => v.group === group);
