@@ -255,6 +255,18 @@ printed. See memory note `delivery-feature` / the plan file.
   USAMA → Prepared by). Its text columns (Information / What the designer wrote / Replies from messengers) are free text.
 - The same order number more than once in ShipStation = the product was sent again with a new label (**↻ Resend**
   badge from `copies` in the orders response).
+- **Check tracking (2026-12-12), every Etsy list:** `services/trackingCheck.ts` asks ShipStation **v2** (`SS_V2_API_KEY`,
+  header `API-Key`) where each labelled order of the current list is. The v2 `/tracking` endpoint needs a plan upgrade,
+  and listing all labels (`/v2/labels?created_at_start=`) takes 5–45 s per page, so it goes **order by order**:
+  `/v2/shipments?external_shipment_id=<orderNumber>` → `/v2/labels?shipment_id=` → newest live label →
+  `/v2/labels/{id}/track` (~1 s per order, 4 at a time; 176 orders ≈ 45 s). One job at a time (`POST
+  /embroidery/tracking/check` {kind, view, shop, q}; progress + per-status counts of the list from `GET
+  /embroidery/tracking/status`). Result on the order: `trackStatus` (v2 codes DE delivered, SP parcel locker, IT in
+  transit, AT attempt, AC accepted, NY not in system, EX exception, UN; ours NL no label, ERR), `trackDesc`,
+  `trackEvent(At)`, `trackCheckedAt`, `trackingNumber`, `carrier` → the **Tracking** builtin column (next to Label
+  created). The bar's status chips filter the list (`?track=DE,IT`); **✓ Mark N as PRINTED** = `POST
+  /embroidery/tracking/mark-printed` over the open orders of the list with those statuses. Which statuses count as
+  "shipped" is the operator's call (so far: Embroidery = In transit + Delivered, Custom DTF = Delivered only).
 - Theme: `theme.tsx` + `theme-liquid.css` = optional "Liquid" look under `html[data-ot-theme="liquid"]` (toggle in the
   top bar, localStorage `ot_theme`); the classic stylesheet is untouched — delete the two files to drop it.
 

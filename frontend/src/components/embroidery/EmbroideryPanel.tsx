@@ -17,12 +17,32 @@ interface EmbOrder {
   customerService: string | null; orderStatus: string | null; designStatus: string | null; logoOrText: string | null;
   preparedBy: string | null; note: string | null; printStatus: string | null; printedAt: string | null; printedBy: string | null;
   fields: Record<string, string>; designs: Design[]; copies: number;
+  trackStatus: string | null; trackDesc: string | null; trackEvent: string | null; trackEventAt: string | null; trackCheckedAt: string | null;
+  trackingNumber: string | null; carrier: string | null;
 }
 interface SyncInfo { configured: boolean; last: { at: string; error: string | null } | null }
 interface Meta {
   kind: Kind; options: Option[]; shops: string[]; counts: { todo: number; nolabel: number }; todoByKind: Record<string, number>; ssWebUrl: string;
   sync: { shipstation: SyncInfo; dropbox: SyncInfo };
+  tracking: { configured: boolean };
 }
+interface TrackJob { running: boolean; kind: string | null; total: number; done: number; startedAt: string | null; finishedAt: string | null; error: string | null }
+interface TrackStatus { job: TrackJob; summary: Record<string, number>; checkedAt: string | null; total: number }
+// ShipStation v2 tracking status codes → what the floor reads; NL / ERR are ours
+const TRACK: Record<string, { label: string; cls: string; title: string }> = {
+  DE: { label: "Delivered", cls: "de", title: "The carrier delivered the package" },
+  SP: { label: "Delivered (locker)", cls: "de", title: "Delivered to a parcel locker / pickup point" },
+  IT: { label: "In transit", cls: "it", title: "The carrier has the package and it is on its way" },
+  AT: { label: "Delivery attempt", cls: "it", title: "The carrier tried to deliver" },
+  AC: { label: "Accepted", cls: "ac", title: "The carrier received / scanned the package" },
+  NY: { label: "Not in system", cls: "ny", title: "Label printed, the carrier has not scanned the package yet" },
+  EX: { label: "Exception", cls: "ex", title: "The carrier reports a problem with the package" },
+  UN: { label: "Unknown", cls: "un", title: "No tracking information yet" },
+  NL: { label: "No label", cls: "un", title: "ShipStation has no label for this order number" },
+  ERR: { label: "Lookup failed", cls: "un", title: "ShipStation did not answer for this label" },
+};
+const TRACK_ORDER = ["DE", "SP", "IT", "AT", "AC", "NY", "EX", "UN", "NL", "ERR"];
+const trackOf = (code: string) => TRACK[code] ?? { label: code, cls: "un", title: code };
 interface Rule { id: string; kind: string; field: "sku" | "name"; pattern: string; position: number }
 
 // To do = label created and not printed (labels are bought in the morning, then the orders are produced)
@@ -111,13 +131,38 @@ function OrdersTab({ kind, meta }: { kind: Kind; meta?: Meta }) {
   // column-header sort; "" = the list's own order (oldest first for To do, newest otherwise)
   const [sort, setSort] = useState("");
   const [dir, setDir] = useState<"asc" | "desc">("asc");
+  // tracking statuses picked in the summary bar (filters the list; "Mark PRINTED" acts on them)
+  const [trackSel, setTrackSel] = useState<string[]>([]);
   useEffect(() => { const t = setTimeout(() => { setQ(search.trim()); setPage(1); }, 300); return () => clearTimeout(t); }, [search]);
+  useEffect(() => { setTrackSel([]); }, [kind, view]);
+  const track = trackSel.join(",");
 
-  const key = ["embOrders", kind, view, shop, q, page, sort, dir];
+  const key = ["embOrders", kind, view, shop, q, page, sort, dir, track];
   const orders = useQuery({
     queryKey: key,
-    queryFn: () => api.get<{ orders: EmbOrder[]; total: number; pageSize: number }>(`/embroidery/orders${qs({ kind, view, shop, q, page, sort, dir: sort ? dir : "" })}`),
+    queryFn: () => api.get<{ orders: EmbOrder[]; total: number; pageSize: number }>(`/embroidery/orders${qs({ kind, view, shop, q, page, sort, dir: sort ? dir : "", track })}`),
     refetchInterval: 30_000, placeholderData: keepPreviousData,
+  });
+  // "Check tracking": one run over the labelled orders of this list; progress polled while it runs
+  const listParams = { kind, view, shop, q };
+  const trackQ = useQuery({
+    queryKey: ["embTrack", kind, view, shop, q],
+    queryFn: () => api.get<TrackStatus>(`/embroidery/tracking/status${qs(listParams)}`),
+    refetchInterval: (query) => (query.state.data?.job.running ? 2000 : 30_000),
+  });
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    const running = !!trackQ.data?.job.running;
+    if (wasRunning.current && !running) { qc.invalidateQueries({ queryKey: ["embOrders"] }); qc.invalidateQueries({ queryKey: ["embTrack"] }); }
+    wasRunning.current = running;
+  }, [trackQ.data?.job.running, qc]);
+  const check = useMutation({
+    mutationFn: () => api.post<{ job: TrackJob }>("/embroidery/tracking/check", listParams),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["embTrack"] }),
+  });
+  const markPrinted = useMutation({
+    mutationFn: () => api.post<{ marked: number }>("/embroidery/tracking/mark-printed", { ...listParams, track }),
+    onSuccess: () => { setTrackSel([]); qc.invalidateQueries({ queryKey: ["embOrders"] }); qc.invalidateQueries({ queryKey: ["embMeta"] }); qc.invalidateQueries({ queryKey: ["embTrack"] }); },
   });
   const patch = useMutation({
     mutationFn: (b: { id: string; field: string; value: string | null }) =>
@@ -187,6 +232,19 @@ function OrdersTab({ kind, meta }: { kind: Kind; meta?: Meta }) {
           )) : <span className="emb-dim">—</span>}
         </td>
       );
+      case "tracking": {
+        if (!o.trackStatus) return <td key={c.key}><span className="emb-dim">—</span></td>;
+        const t = trackOf(o.trackStatus);
+        const title = [t.title, o.trackEvent ? `${o.trackEvent}${o.trackEventAt ? ` · ${stamp(o.trackEventAt)}` : ""}` : o.trackDesc,
+          o.trackingNumber ? `${(o.carrier ?? "").replace(/_/g, " ").toUpperCase()} ${o.trackingNumber}` : null,
+          o.trackCheckedAt ? `Checked ${stamp(o.trackCheckedAt)}` : null].filter(Boolean).join("\n");
+        return (
+          <td key={c.key} className="emb-nowrap" title={title}>
+            <span className={`emb-track ${t.cls}`}>{t.label}</span>
+            {o.trackEventAt && <span className="emb-track-at">{day(o.trackEventAt)}</span>}
+          </td>
+        );
+      }
       case "label": {
         const late = o.shipByDate && o.ssStatus === "awaiting_shipment" && new Date(o.shipByDate) < new Date();
         return (
@@ -217,9 +275,53 @@ function OrdersTab({ kind, meta }: { kind: Kind; meta?: Meta }) {
             <option value="">All shops</option>
             {(meta?.shops ?? []).map((s) => <option key={s}>{s}</option>)}
           </select>
-          <input className="emb-input emb-search" placeholder="Order no, customer, product…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input className="emb-input emb-search" placeholder="Order no, customer, product, tracking…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <button className="emb-btn" disabled={!meta?.tracking.configured || !!trackQ.data?.job.running || check.isPending}
+            title={meta && !meta.tracking.configured ? "ShipStation v2 API key is not set on the server (SS_V2_API_KEY)"
+              : "Ask the carrier where every labelled order of this list is (Delivered, In transit, Accepted, Not in system…)"}
+            onClick={() => check.mutate()}>
+            {trackQ.data?.job.running ? `Checking ${trackQ.data.job.done}/${trackQ.data.job.total}…` : "📦 Check tracking"}
+          </button>
         </div>
       </div>
+      {trackQ.data && (trackQ.data.job.running || trackQ.data.checkedAt || check.isError) && (
+        <div className="emb-trackbar">
+          {trackQ.data.job.running ? (
+            <span className="emb-dim">
+              Checking tracking… {trackQ.data.job.done} of {trackQ.data.job.total}
+              <progress className="emb-progress" max={trackQ.data.job.total || 1} value={trackQ.data.job.done} />
+            </span>
+          ) : (
+            <>
+              <span className="emb-dim" title="Click a status to see only those orders; pick several, then mark them PRINTED at once">
+                Tracking{trackQ.data.checkedAt ? ` · checked ${stamp(trackQ.data.checkedAt)}` : ""}:
+              </span>
+              {TRACK_ORDER.filter((k) => trackQ.data!.summary[k]).map((k) => {
+                const t = trackOf(k); const on = trackSel.includes(k);
+                return (
+                  <button key={k} className={`emb-track-chip ${t.cls} ${on ? "on" : ""}`} title={t.title}
+                    onClick={() => { setPage(1); setTrackSel(on ? trackSel.filter((x) => x !== k) : [...trackSel, k]); }}>
+                    {t.label} <b>{trackQ.data!.summary[k]}</b>
+                  </button>
+                );
+              })}
+              {trackQ.data.total - Object.values(trackQ.data.summary).reduce((a, b) => a + b, 0) > 0 && (
+                <span className="emb-dim">{trackQ.data.total - Object.values(trackQ.data.summary).reduce((a, b) => a + b, 0)} not checked</span>
+              )}
+              {trackSel.length > 0 && view !== "printed" && view !== "cancelled" && (
+                <button className="emb-btn emb-btn-primary" disabled={markPrinted.isPending || total === 0}
+                  title="Every order shown below (the picked statuses) becomes PRINTED"
+                  onClick={() => { if (window.confirm(`Mark ${total} order${total === 1 ? "" : "s"} (${trackSel.map((k) => trackOf(k).label).join(", ")}) as PRINTED?`)) markPrinted.mutate(); }}>
+                  {markPrinted.isPending ? "Marking…" : `✓ Mark ${total} as PRINTED`}
+                </button>
+              )}
+              {markPrinted.data && !trackSel.length && <span className="emb-dim">{markPrinted.data.marked} marked PRINTED</span>}
+              {trackQ.data.job.error && <span className="emb-sync err" title={trackQ.data.job.error}>Last check failed</span>}
+              {check.isError && <span className="emb-sync err">{(check.error as Error).message}</span>}
+            </>
+          )}
+        </div>
+      )}
 
       <div className="emb-table-wrap">
         <table className="emb-table">

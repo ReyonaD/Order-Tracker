@@ -108,3 +108,24 @@ select.emb-pill option { background: #fff; color: #1f2328; }
 .emb-rule-pattern { width: 100%; min-width: 220px; }
 .emb-rules-foot { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
 .emb-resend { margin-left: 5px; font-size: 10px; font-weight: 700; color: #9a3412; background: #ffedd5; border-radius: 999px; padding: 1px 6px; cursor: help; white-space: nowrap; }
+
+/* Check tracking: carrier status per order + the summary bar with status chips */
+.emb-track { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #eaeef2; color: #57606a; }
+.emb-track.de { background: #d1fae5; color: #065f46; }
+.emb-track.it { background: #dbeafe; color: #1e40af; }
+.emb-track.ac { background: #ede9fe; color: #5b21b6; }
+.emb-track.ny { background: #ffedd5; color: #9a3412; }
+.emb-track.ex { background: #fee2e2; color: #991b1b; }
+.emb-track-at { margin-left: 6px; font-size: 11px; color: #8b949e; }
+.emb-trackbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; padding: 6px 10px; border: 1px solid #d0d7de; border-radius: 8px; background: #fff; }
+.emb-progress { width: 160px; height: 8px; margin-left: 10px; vertical-align: middle; accent-color: #5b3f99; }
+.emb-track-chip { height: 26px; padding: 0 10px; border: 1px solid transparent; border-radius: 999px; cursor: pointer; font-size: 12px; font-weight: 600; background: #eaeef2; color: #57606a; }
+.emb-track-chip b { margin-left: 3px; }
+.emb-track-chip.de { background: #d1fae5; color: #065f46; }
+.emb-track-chip.it { background: #dbeafe; color: #1e40af; }
+.emb-track-chip.ac { background: #ede9fe; color: #5b21b6; }
+.emb-track-chip.ny { background: #ffedd5; color: #9a3412; }
+.emb-track-chip.ex { background: #fee2e2; color: #991b1b; }
+.emb-track-chip.on { border-color: currentColor; box-shadow: 0 0 0 2px #fff inset; }
+.emb-btn-primary { background: #1f2328; border-color: #1f2328; color: #fff; }
+.emb-btn-primary:hover:not(:disabled) { background: #32383f; }

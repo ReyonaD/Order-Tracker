@@ -484,6 +484,16 @@ model EmbOrder {
   kinds           String[]  @default(["EMBROIDERY"])
   // per-kind manual columns that are not real columns (config/etsyKinds.ts): {csNote, info, ...}
   fields          Json      @default("{}")
+  // carrier tracking of the latest label ("Check tracking", ShipStation v2): status code
+  // DE delivered / IT in transit / AC accepted / NY not in system / EX exception / AT attempt /
+  // UN unknown / NL no label; the last carrier event; when it was checked
+  trackStatus     String?
+  trackDesc       String?
+  trackEvent      String?
+  trackEventAt    DateTime?
+  trackCheckedAt  DateTime?
+  trackingNumber  String?
+  carrier         String?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 

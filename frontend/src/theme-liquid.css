@@ -187,3 +187,10 @@ html[data-ot-theme="liquid"] .chase-pill, html[data-ot-theme="liquid"] .emb-tag,
 html[data-ot-theme="liquid"] .chase-clean { border-radius: var(--lq-r); border: 1px solid #bbf7d0; }
 
 @media (prefers-reduced-motion: reduce) { html[data-ot-theme="liquid"] * { transition: none !important; } }
+
+/* Check tracking bar */
+html[data-ot-theme="liquid"] .emb-trackbar { border-color: var(--lq-line); border-radius: var(--lq-r); }
+html[data-ot-theme="liquid"] .emb-track, html[data-ot-theme="liquid"] .emb-track-chip { border-radius: 6px; }
+html[data-ot-theme="liquid"] .emb-btn-primary { background: var(--lq-accent); border-color: var(--lq-accent); color: #fff; }
+html[data-ot-theme="liquid"] .emb-btn-primary:hover:not(:disabled) { background: #4338ca; }
+html[data-ot-theme="liquid"] .emb-progress { accent-color: var(--lq-accent); }

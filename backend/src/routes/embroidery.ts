@@ -8,6 +8,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { requireAuth, requireEmbroidery } from "../middleware/auth";
 import { fetchByOrderNumber, reclassifyAll, ssConfigured, syncShipStation, syncStatus } from "../services/embroiderySync";
+import { startTrackingCheck, trackingJob, v2Configured } from "../services/trackingCheck";
 import { dbxConfigured, dbxStatus, syncDropbox, temporaryLink } from "../services/embroideryDropbox";
 import { KINDS, KIND_VIEWS, Kind, REAL_COLUMNS, isKind, manualKeys } from "../config/etsyKinds";
 
@@ -83,30 +84,40 @@ const SORT_BY: Record<string, (dir: Dir) => Prisma.EmbOrderOrderByWithRelationIn
   printDate: (dir) => [{ printedAt: nullsLast(dir) }],
   // label created: shipped (YES) / cancelled / awaiting, then by the ship-by date
   label: (dir) => [{ ssStatus: dir }, { shipByDate: nullsLast(dir) }],
+  tracking: (dir) => [{ trackStatus: nullsLast(dir) }, { trackEventAt: nullsLast(dir) }],
 };
 
-embroideryRouter.get("/orders", safe(async (req, res) => {
-  const kind = kindOf(req);
-  const q = String(req.query.q ?? "").trim();
+/** The list a page shows: work type + view + shop + search (+ tracking statuses, "DE,IT"). */
+function listWhere(src: Record<string, unknown>, kind: Kind): { where: Prisma.EmbOrderWhereInput; view: string } {
   const views = KIND_VIEWS[kind];
-  const view = views.includes(String(req.query.view)) ? String(req.query.view) : "todo";
-  const shop = String(req.query.shop ?? "").trim();
-  const page = Math.max(1, Number(req.query.page) || 1);
-  const sort = String(req.query.sort ?? "");
-  const dir: Dir = req.query.dir === "desc" ? "desc" : "asc";
+  const view = views.includes(String(src.view)) ? String(src.view) : "todo";
+  const shop = String(src.shop ?? "").trim();
+  const q = String(src.q ?? "").trim();
+  const track = String(src.track ?? "").split(",").map((t) => t.trim()).filter((t) => /^[A-Z]{2,3}$/.test(t));
   const where: Prisma.EmbOrderWhereInput = {
     AND: [
       viewWhere(kind, view),
       shop ? { shopName: shop } : {},
+      track.length ? { trackStatus: { in: track } } : {},
       q ? { OR: [
         { orderNumber: { contains: q } },
         { customerName: { contains: q, mode: "insensitive" } },
         { shopName: { contains: q, mode: "insensitive" } },
         { products: { contains: q, mode: "insensitive" } },
         { note: { contains: q, mode: "insensitive" } },
+        { trackingNumber: { contains: q } },
       ] } : {},
     ],
   };
+  return { where, view };
+}
+
+embroideryRouter.get("/orders", safe(async (req, res) => {
+  const kind = kindOf(req);
+  const { where, view } = listWhere(req.query as Record<string, unknown>, kind);
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const sort = String(req.query.sort ?? "");
+  const dir: Dir = req.query.dir === "desc" ? "desc" : "asc";
   const defaultBy: Prisma.EmbOrderOrderByWithRelationInput = { orderDate: OLDEST_FIRST.has(view) ? "asc" : "desc" };
   const orderBy = SORT_BY[sort] ? [...SORT_BY[sort](dir), defaultBy] : [defaultBy];
   if (view === "nodesign" || sort === "design") {
@@ -153,7 +164,47 @@ embroideryRouter.get("/meta", safe(async (req, res) => {
       shipstation: { configured: ssConfigured(), last: syncStatus() },
       dropbox: { configured: dbxConfigured(), last: dbxStatus() },
     },
+    tracking: { configured: v2Configured() },
   });
+}));
+
+// ── Check tracking (carrier status of each order's label) ────────────────────
+/** Progress of the running check + how the current list's orders stand (counts per status). */
+embroideryRouter.get("/tracking/status", safe(async (req, res) => {
+  const kind = kindOf(req);
+  const { where } = listWhere({ ...req.query, track: "" }, kind);
+  const [groups, last] = await Promise.all([
+    prisma.embOrder.groupBy({ by: ["trackStatus"], where: { AND: [where, { trackCheckedAt: { not: null } }] }, _count: { _all: true } }),
+    prisma.embOrder.aggregate({ where, _max: { trackCheckedAt: true }, _count: { _all: true } }),
+  ]);
+  res.json({
+    status: "success", job: trackingJob(),
+    summary: Object.fromEntries(groups.map((g) => [g.trackStatus ?? "UN", g._count._all])),
+    checkedAt: last._max.trackCheckedAt, total: last._count._all,
+  });
+}));
+
+/** Start a check over the labelled orders of the list (kind, view, shop, q). */
+embroideryRouter.post("/tracking/check", safe(async (req, res) => {
+  if (!v2Configured()) { res.status(503).json({ status: "error", message: "ShipStation v2 API key (SS_V2_API_KEY) is not set" }); return; }
+  if (trackingJob().running) { res.status(409).json({ status: "error", message: "A tracking check is already running", job: trackingJob() }); return; }
+  const kind = kindOf(req);
+  const { where } = listWhere({ ...req.body, track: "" }, kind);
+  const orders = await prisma.embOrder.findMany({ where: { AND: [where, { ssStatus: "shipped" }] }, select: { id: true } });
+  res.json({ status: "success", job: startTrackingCheck(kind, orders.map((o) => o.id)) });
+}));
+
+/** Mark every open order of the list whose tracking status is one of `track` (e.g. "DE,IT") PRINTED. */
+embroideryRouter.post("/tracking/mark-printed", safe(async (req, res) => {
+  const kind = kindOf(req);
+  const track = String(req.body?.track ?? "");
+  if (!track) { res.status(400).json({ status: "error", message: "Pick at least one tracking status" }); return; }
+  const { where } = listWhere({ ...req.body, track }, kind);
+  const r = await prisma.embOrder.updateMany({
+    where: { AND: [where, notDone, { trackStatus: { not: null } }] },
+    data: { printStatus: "PRINTED", printedAt: new Date(), printedBy: await userName(req.user!.id) },
+  });
+  res.json({ status: "success", marked: r.count });
 }));
 
 const Patch = z.object({
