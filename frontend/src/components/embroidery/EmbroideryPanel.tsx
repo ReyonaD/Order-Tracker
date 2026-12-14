@@ -537,7 +537,8 @@ function ScanTab() {
 function ListsEditor({ kind, options, onClose }: { kind: Kind; options: Option[]; onClose: () => void }) {
   const qc = useQueryClient();
   const done = () => qc.invalidateQueries({ queryKey: ["embMeta"] });
-  const add = useMutation({ mutationFn: (b: { column: string; value: string; color: string }) => api.post("/embroidery/options", { kind, ...b }), onSuccess: done });
+  // no colour sent: the server picks one the column doesn't use yet
+  const add = useMutation({ mutationFn: (b: { column: string; value: string }) => api.post("/embroidery/options", { kind, ...b }), onSuccess: done });
   const color = useMutation({ mutationFn: (b: { id: string; color: string }) => api.patch(`/embroidery/options/${b.id}`, { color: b.color }), onSuccess: done });
   const del = useMutation({ mutationFn: (id: string) => api.del(`/embroidery/options/${id}`), onSuccess: done });
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -560,7 +561,7 @@ function ListsEditor({ kind, options, onClose }: { kind: Kind; options: Option[]
               <form className="emb-list-row" onSubmit={(e) => {
                 e.preventDefault();
                 const v = (draft[c.key] ?? "").trim().toUpperCase();
-                if (v) add.mutate({ column: c.key, value: v, color: "#e5e7eb" });
+                if (v) add.mutate({ column: c.key, value: v });
                 setDraft({ ...draft, [c.key]: "" });
               }}>
                 <input className="emb-input" placeholder="New choice" value={draft[c.key] ?? ""} onChange={(e) => setDraft({ ...draft, [c.key]: e.target.value })} />

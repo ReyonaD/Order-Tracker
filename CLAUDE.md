@@ -299,7 +299,9 @@ Replaces the hand-filled Google Sheet "EMB-EMBROIDERY ORDERS".
   renderer showed nothing for a query-string image URL).
   `ssOrderId` is int4 — never put a 10-digit order number into it (it overflowed once and hung the request).
 - Manual columns (customer service, order status, design status, logo/text, prepared by, print status) use `EmbOption`
-  lists with pill colors, edited from "Edit lists". Prepared By stays manual (the designer).
+  lists with pill colors, edited from "Edit lists". Prepared By stays manual (the designer). A choice added without a
+  colour (the "+ Add choice…" in a pill or "Edit lists") gets one the column doesn't use yet from `OPTION_PALETTE`
+  (routes/embroidery.ts); the `option_colors` migration (2026-12-12) recoloured the ones that were still default grey.
 - **Views:** the floor buys every label in the morning, then embroiders. ShipStation "shipped" = label created (or marked
   shipped), so the column is called "Label created" and **To do = label created + not PRINTED/CANCELED**, labels from
   `EMB_TODO_FROM` (YYYY-MM-DD, default 2026-11-01; the November sheet was imported, older labels were handled on paper) on. Other views:

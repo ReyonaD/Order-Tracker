@@ -274,15 +274,28 @@ embroideryRouter.post("/scan", safe(async (req, res) => {
 }));
 
 // ── Dropdown choices (per kind + column) ─────────────────────────────────────
+// A new choice without a colour gets one that no other choice of the column uses yet (grey pills
+// all look the same); when the palette is used up, a random one of it.
+export const OPTION_PALETTE = [
+  "#fdba74", "#67e8f9", "#f9a8d4", "#c4b5fd", "#86efac", "#fcd34d", "#93c5fd", "#5eead4",
+  "#d8b4fe", "#fda4af", "#bef264", "#a5b4fc", "#fb923c", "#38bdf8", "#e879f9", "#facc15",
+];
+async function pickColor(kind: Kind, column: string) {
+  const used = new Set((await prisma.embOption.findMany({ where: { kind, column }, select: { color: true } })).map((o) => o.color.toLowerCase()));
+  const free = OPTION_PALETTE.filter((c) => !used.has(c));
+  const pool = free.length ? free : OPTION_PALETTE;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
 const Opt = z.object({ column: z.string().min(1).max(40), value: z.string().trim().min(1).max(60), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() });
 embroideryRouter.post("/options", safe(async (req, res) => {
   const kind = kindOf(req);
   const p = Opt.safeParse(req.body);
   if (!p.success || !manualKeys(kind).has(p.data.column)) { res.status(400).json({ status: "error", message: "Invalid option" }); return; }
   const position = await prisma.embOption.count({ where: { kind, column: p.data.column } });
+  const color = p.data.color ?? (await pickColor(kind, p.data.column));
   const option = await prisma.embOption.upsert({
     where: { kind_column_value: { kind, column: p.data.column, value: p.data.value } },
-    create: { kind, ...p.data, position },
+    create: { kind, column: p.data.column, value: p.data.value, color, position },
     update: p.data.color ? { color: p.data.color } : {},
   });
   res.json({ status: "success", option });
