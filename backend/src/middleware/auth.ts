@@ -113,7 +113,8 @@ export async function requireStaff(req: Request, res: Response, next: NextFuncti
   next();
 }
 
-/** Require Embroidery access (admins always have it; others need the canViewEmbroidery flag). */
+/** Require Etsy access — every Etsy page (Embroidery, Custom DTF, Laser, Apparel). Admins always
+ *  have it; others need the canViewEmbroidery flag (shown as "Etsy" in Admin › Users). */
 export async function requireEmbroidery(req: Request, res: Response, next: NextFunction): Promise<void> {
   if (!req.user) {
     res.status(401).json({ status: "error", message: "Not authenticated" });
@@ -122,7 +123,7 @@ export async function requireEmbroidery(req: Request, res: Response, next: NextF
   if (req.user.role === "ADMIN" || req.user.role === "EMBROIDERY") { next(); return; }
   const u = await prisma.user.findUnique({ where: { id: req.user.id }, select: { canViewEmbroidery: true } });
   if (!u?.canViewEmbroidery) {
-    res.status(403).json({ status: "error", message: "Embroidery access required" });
+    res.status(403).json({ status: "error", message: "Etsy access required" });
     return;
   }
   next();

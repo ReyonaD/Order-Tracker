@@ -88,8 +88,8 @@ export default function UsersAdmin() {
           <label className="inline-check" title="Grant access to the Staff tab">
             <input type="checkbox" checked={canViewStaff} onChange={(e) => setCanViewStaff(e.target.checked)} /> Staff
           </label>
-          <label className="inline-check" title="Grant access to the Embroidery tab">
-            <input type="checkbox" checked={canViewEmbroidery} onChange={(e) => setCanViewEmbroidery(e.target.checked)} /> Embroidery
+          <label className="inline-check" title="Grant access to the Etsy side: Embroidery, Custom DTF, Laser and Apparel">
+            <input type="checkbox" checked={canViewEmbroidery} onChange={(e) => setCanViewEmbroidery(e.target.checked)} /> Etsy
           </label>
           <label className="inline-check" title="May receive stock, transfer, reverse and edit products">
             <input type="checkbox" checked={canManageStock} onChange={(e) => setCanManageStock(e.target.checked)} /> Stock
@@ -104,7 +104,7 @@ export default function UsersAdmin() {
 
       <table className="admin-table">
         <thead>
-          <tr><th>Name</th><th>Email</th><th>Role</th><th>Active</th><th>Reports</th><th>Sheets</th><th>Staff</th><th>Embroidery</th><th>Stock</th><th>Finance</th><th>Actions</th></tr>
+          <tr><th>Name</th><th>Email</th><th>Role</th><th>Active</th><th>Reports</th><th>Sheets</th><th>Staff</th><th>Etsy</th><th>Stock</th><th>Finance</th><th>Actions</th></tr>
         </thead>
         <tbody>
           {(data?.users ?? []).map((u) => (
@@ -132,7 +132,7 @@ export default function UsersAdmin() {
                   onChange={(e) => patch.mutate({ id: u.id, data: { canViewStaff: e.target.checked } })} />
               </td>
               <td>
-                <input type="checkbox" checked={u.canViewEmbroidery} title="Embroidery tab access"
+                <input type="checkbox" checked={u.canViewEmbroidery} title="Etsy access (Embroidery, Custom DTF, Laser, Apparel)"
                   onChange={(e) => patch.mutate({ id: u.id, data: { canViewEmbroidery: e.target.checked } })} />
               </td>
               <td>

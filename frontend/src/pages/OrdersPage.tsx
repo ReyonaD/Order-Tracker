@@ -43,7 +43,7 @@ export default function OrdersPage() {
   const pageSize = 100;
 
   // "View as" (admin preview) shows the tabs a plain user of that role gets: the per-user
-  // extras (Reports, Sheets, Staff, Embroidery, Finance boxes) are off, EMBROIDERY sees only Embroidery.
+  // extras (Reports, Sheets, Staff, Etsy, Finance boxes) are off, EMBROIDERY sees only Embroidery.
   // "View as" a user takes that account's role AND its own tab boxes.
   const usersQuery = useQuery({
     queryKey: ["users"], queryFn: () => api.get<{ users: AdminUser[] }>("/users"),

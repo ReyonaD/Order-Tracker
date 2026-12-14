@@ -235,7 +235,7 @@ printed. See memory note `delivery-feature` / the plan file.
 - The sidebar has a **SHOPIFY | ETSY** switch (`Sidebar.tsx` `platform`, remembered in localStorage `ot_platform`).
   Everything older is the Shopify side; the Etsy side = one page per **work type**: Embroidery, Custom DTF, Laser, Apparel
   (`components/embroidery/kinds.ts`, server twin `config/etsyKinds.ts` — keep in sync). Access for all four = the old
-  Embroidery access (`canViewEmbroidery` / EMBROIDERY role); `EmbroideryOnlyPage` shows the four pages with a sidebar.
+  Etsy access (`canViewEmbroidery`, labelled **Etsy** in Admin › Users since 2026-12-14 — one flag opens all four Etsy pages; or the EMBROIDERY role); `EmbroideryOnlyPage` shows the four pages with a sidebar.
 - **One table for all Etsy orders** (`EmbOrder`, name kept): the ShipStation sync stores EVERY order and tags it with
   `kinds[]` from the **EmbKindRule** table (first match by position wins; `field` sku|name, case-insensitive regex;
   items carry their `kind`; OTHER only when nothing matched). Seeded rules: SKU `DDTF|UVVDTF` → DTF_TRANSFER (plain
