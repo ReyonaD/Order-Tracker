@@ -29,9 +29,10 @@ const kindOf = (req: Request): Kind => (isKind(req.query.kind) ? req.query.kind 
 
 const userName = async (id: string) => (await prisma.user.findUnique({ where: { id }, select: { name: true } }))?.name ?? null;
 
-async function withDesigns<T extends { orderNumber: string }>(orders: T[]) {
+/** Attach this page's Dropbox design files (its own folder only) and the resend count. */
+async function withDesigns<T extends { orderNumber: string }>(orders: T[], kind: Kind) {
   const files = await prisma.embDesignFile.findMany({
-    where: { orderNumber: { in: [...new Set(orders.map((o) => o.orderNumber))] } },
+    where: { kind, orderNumber: { in: [...new Set(orders.map((o) => o.orderNumber))] } },
     select: { id: true, name: true, orderNumber: true, uploadedAt: true }, orderBy: { uploadedAt: "asc" },
   });
   // the same Etsy order number more than once in ShipStation = sent again with a new label
@@ -125,21 +126,21 @@ embroideryRouter.get("/orders", safe(async (req, res) => {
     const all = await prisma.embOrder.findMany({ where, orderBy });
     const counts = new Map<string, number>();
     for (const f of await prisma.embDesignFile.findMany({
-      where: { orderNumber: { in: all.map((o) => o.orderNumber) } }, select: { orderNumber: true },
+      where: { kind, orderNumber: { in: all.map((o) => o.orderNumber) } }, select: { orderNumber: true },
     })) if (f.orderNumber) counts.set(f.orderNumber, (counts.get(f.orderNumber) ?? 0) + 1);
     let rows = view === "nodesign" ? all.filter((o) => !counts.has(o.orderNumber)) : all;
     if (sort === "design") {
       const n = (o: { orderNumber: string }) => counts.get(o.orderNumber) ?? 0;
       rows = [...rows].sort((a, b) => (dir === "asc" ? n(a) - n(b) : n(b) - n(a)));
     }
-    res.json({ status: "success", total: rows.length, pageSize: PAGE, orders: await withDesigns(rows.slice((page - 1) * PAGE, page * PAGE)) });
+    res.json({ status: "success", total: rows.length, pageSize: PAGE, orders: await withDesigns(rows.slice((page - 1) * PAGE, page * PAGE), kind) });
     return;
   }
   const [total, orders] = await Promise.all([
     prisma.embOrder.count({ where }),
     prisma.embOrder.findMany({ where, orderBy, skip: (page - 1) * PAGE, take: PAGE }),
   ]);
-  res.json({ status: "success", total, pageSize: PAGE, orders: await withDesigns(orders) });
+  res.json({ status: "success", total, pageSize: PAGE, orders: await withDesigns(orders, kind) });
 }));
 
 embroideryRouter.get("/meta", safe(async (req, res) => {
@@ -162,7 +163,7 @@ embroideryRouter.get("/meta", safe(async (req, res) => {
     ssWebUrl: (process.env.SS_WEB_URL || "https://ship.shipstation.com").replace(/\/+$/, ""),
     sync: {
       shipstation: { configured: ssConfigured(), last: syncStatus() },
-      dropbox: { configured: dbxConfigured(), last: dbxStatus() },
+      dropbox: { configured: dbxConfigured(kind), last: dbxStatus(kind) },
     },
     tracking: { configured: v2Configured() },
   });
@@ -242,7 +243,7 @@ embroideryRouter.patch("/orders/:id", safe(async (req, res) => {
     }
   }
   const order = await prisma.embOrder.update({ where: { id: req.params.id }, data });
-  res.json({ status: "success", order: (await withDesigns([order]))[0] });
+  res.json({ status: "success", order: (await withDesigns([order], kindOf(req)))[0] });
 }));
 
 /** Packing-slip barcode → PRINTED (any work type). */
@@ -351,9 +352,9 @@ embroideryRouter.post("/import", safe(async (req, res) => {
   res.json({ status: "success", found, orderNumber });
 }));
 
-embroideryRouter.post("/sync", safe(async (_req, res) => {
+embroideryRouter.post("/sync", safe(async (req, res) => {
   await Promise.all([syncShipStation(), syncDropbox()]);
-  res.json({ status: "success", shipstation: syncStatus(), dropbox: dbxStatus() });
+  res.json({ status: "success", shipstation: syncStatus(), dropbox: dbxStatus(kindOf(req)) });
 }));
 
 /** Opens a design file (auth via ?token=, so it works as a plain link). */

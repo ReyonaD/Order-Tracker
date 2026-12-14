@@ -1,10 +1,15 @@
-// Embroidery designs in Dropbox. The design folder (EMB_DROPBOX_PATH, in the team
-// namespace like DTF Monitor's PRODUCTION) is listed recursively once, then followed
-// with list_folder/continue every minute. The order number is read from each file name.
+// Design files in Dropbox, one root folder per Etsy page: EMB_DROPBOX_PATH for Embroidery and
+// EMB_DROPBOX_PATH_<KIND> for the others (e.g. EMB_DROPBOX_PATH_LASER=/PRODUCTION/DERI/ORDER). Each
+// root (in the team namespace like DTF Monitor's PRODUCTION) is listed recursively once, then
+// followed with list_folder/continue every minute. The order number is read from each file name.
 import { prisma } from "../db";
+import { Kind, TAB_KINDS } from "../config/etsyKinds";
 
 const API = "https://api.dropboxapi.com/2";
-const CURSOR_KEY = "dbx_cursor";
+// the Embroidery cursor keeps its old key so the live cursor survives this change
+const cursorKey = (kind: Kind) => (kind === "EMBROIDERY" ? "dbx_cursor" : `dbx_cursor_${kind}`);
+const rootOf = (kind: Kind) =>
+  ((kind === "EMBROIDERY" ? process.env.EMB_DROPBOX_PATH : process.env[`EMB_DROPBOX_PATH_${kind}`]) || "").trim().replace(/\/+$/, "");
 // Dropbox's edge 403s some default user agents
 const UA = "Mozilla/5.0 (OrderTracker)";
 
@@ -13,9 +18,12 @@ const cfg = () => ({
   appSecret: process.env.DROPBOX_APP_SECRET || "",
   refresh: process.env.DROPBOX_REFRESH_TOKEN || "",
   rootNs: process.env.DROPBOX_ROOT_NS || "",
-  path: (process.env.EMB_DROPBOX_PATH || "").trim().replace(/\/+$/, ""),
 });
-export const dbxConfigured = () => { const c = cfg(); return !!(c.appKey && c.appSecret && c.refresh && c.path); };
+const authConfigured = () => { const c = cfg(); return !!(c.appKey && c.appSecret && c.refresh); };
+/** Is there a Dropbox design folder for this page? */
+export const dbxConfigured = (kind: Kind = "EMBROIDERY") => authConfigured() && !!rootOf(kind);
+/** Pages that have a design folder. */
+export const dbxKinds = (): Kind[] => (authConfigured() ? TAB_KINDS.filter((k) => !!rootOf(k)) : []);
 
 let token = "";
 let tokenExp = 0;
@@ -70,14 +78,14 @@ export function orderNumberIn(name: string): string | null {
 interface Entry { ".tag": "file" | "folder" | "deleted"; name: string; path_lower: string; path_display?: string; size?: number; server_modified?: string }
 interface ListResult { entries: Entry[]; cursor: string; has_more: boolean }
 
-async function apply(entries: Entry[]) {
+async function apply(kind: Kind, entries: Entry[]) {
   for (const e of entries) {
     if (e[".tag"] === "deleted") {
       // a deleted folder takes its files with it
       await prisma.embDesignFile.deleteMany({ where: { OR: [{ path: e.path_lower }, { path: { startsWith: `${e.path_lower}/` } }] } });
     } else if (e[".tag"] === "file") {
       const data = {
-        pathDisplay: e.path_display ?? e.path_lower, name: e.name, orderNumber: orderNumberIn(e.name),
+        pathDisplay: e.path_display ?? e.path_lower, name: e.name, orderNumber: orderNumberIn(e.name), kind,
         size: e.size ?? null, uploadedAt: e.server_modified ? new Date(e.server_modified) : null,
       };
       await prisma.embDesignFile.upsert({ where: { path: e.path_lower }, create: { path: e.path_lower, ...data }, update: data });
@@ -85,37 +93,47 @@ async function apply(entries: Entry[]) {
   }
 }
 
+interface RunInfo { at: Date; changes: number; error: string | null }
 let running = false;
-let lastRun: { at: Date; changes: number; error: string | null } | null = null;
-export const dbxStatus = () => lastRun;
+const lastRun = new Map<Kind, RunInfo>();
+/** Last sync of this page's folder. */
+export const dbxStatus = (kind: Kind = "EMBROIDERY") => lastRun.get(kind) ?? null;
 
-export async function syncDropbox(full = false): Promise<void> {
-  if (!dbxConfigured() || running) return;
-  running = true;
+async function syncRoot(kind: Kind, full: boolean): Promise<void> {
+  const key = cursorKey(kind), root = rootOf(kind);
   let changes = 0;
   try {
-    const cur = full ? null : await prisma.embSyncState.findUnique({ where: { key: CURSOR_KEY } });
+    const cur = full ? null : await prisma.embSyncState.findUnique({ where: { key } });
     let r: ListResult;
     try {
       r = cur ? await post<ListResult>("files/list_folder/continue", { cursor: cur.value })
-        : await post<ListResult>("files/list_folder", { path: cfg().path, recursive: true, limit: 2000 });
+        : await post<ListResult>("files/list_folder", { path: root, recursive: true, limit: 2000 });
     } catch (e) {
       // an expired/reset cursor: start over with a full listing
       if (!(cur && e instanceof DbxError && e.status === 409)) throw e;
-      r = await post<ListResult>("files/list_folder", { path: cfg().path, recursive: true, limit: 2000 });
+      r = await post<ListResult>("files/list_folder", { path: root, recursive: true, limit: 2000 });
     }
-    if (!cur) await prisma.embDesignFile.deleteMany({});   // a full listing is the whole truth
+    if (!cur) await prisma.embDesignFile.deleteMany({ where: { kind } });   // a full listing is the whole truth for this root
     for (;;) {
       changes += r.entries.length;
-      await apply(r.entries);
-      await prisma.embSyncState.upsert({ where: { key: CURSOR_KEY }, create: { key: CURSOR_KEY, value: r.cursor }, update: { value: r.cursor } });
+      await apply(kind, r.entries);
+      await prisma.embSyncState.upsert({ where: { key }, create: { key, value: r.cursor }, update: { value: r.cursor } });
       if (!r.has_more) break;
       r = await post<ListResult>("files/list_folder/continue", { cursor: r.cursor });
     }
-    lastRun = { at: new Date(), changes, error: null };
+    lastRun.set(kind, { at: new Date(), changes, error: null });
   } catch (e) {
-    lastRun = { at: new Date(), changes, error: (e as Error).message };
-    console.warn("Embroidery Dropbox sync:", (e as Error).message);
+    lastRun.set(kind, { at: new Date(), changes, error: (e as Error).message });
+    console.warn(`Dropbox sync (${kind}):`, (e as Error).message);
+  }
+}
+
+/** Sync every configured design folder, one after the other. */
+export async function syncDropbox(full = false): Promise<void> {
+  if (running) return;
+  running = true;
+  try {
+    for (const kind of dbxKinds()) await syncRoot(kind, full);
   } finally {
     running = false;
   }

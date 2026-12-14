@@ -25,7 +25,7 @@ export const KIND_COLUMNS: Record<Kind, ColDef[]> = {
     txt("cancelReason", "Reason for cancellation"), bi("label", "Label created"), bi("tracking", "Tracking"),
   ],
   LASER: [
-    bi("product", "Product"), sel("designStatus", "Design"), sel("printStatus", "Production"), sel("packStatus", "Packaging"),
+    bi("product", "Product"), bi("design", "Design"), sel("designStatus", "Design status"), sel("printStatus", "Production"), sel("packStatus", "Packaging"),
     bi("label", "Label created"), bi("tracking", "Tracking"), sel("preparedBy", "Prepared by"), txt("info", "Notes"),
   ],
   APPAREL: [
@@ -40,6 +40,6 @@ export const REAL_COLUMNS = new Set(["customerService", "orderStatus", "designSt
 export const KIND_VIEWS: Record<Kind, string[]> = {
   EMBROIDERY: ["todo", "nodesign", "nolabel", "printed", "labelled", "cancelled", "all"],
   CUSTOM_DTF: ["todo", "nolabel", "printed", "labelled", "cancelled", "all"],
-  LASER: ["todo", "nolabel", "printed", "labelled", "cancelled", "all"],
+  LASER: ["todo", "nodesign", "nolabel", "printed", "labelled", "cancelled", "all"],
   APPAREL: ["todo", "nolabel", "printed", "labelled", "cancelled", "all"],
 };

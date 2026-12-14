@@ -34,7 +34,7 @@ export const KIND_COLUMNS: Record<Kind, ColDef[]> = {
     txt("cancelReason", "Reason for cancellation"), bi("label", "Label created"), bi("tracking", "Tracking"),
   ],
   LASER: [
-    bi("product", "Product"), sel("designStatus", "Design"), sel("printStatus", "Production"), sel("packStatus", "Packaging"),
+    bi("product", "Product"), bi("design", "Design"), sel("designStatus", "Design status"), sel("printStatus", "Production"), sel("packStatus", "Packaging"),
     bi("label", "Label created"), bi("tracking", "Tracking"), sel("preparedBy", "Prepared by"), txt("info", "Notes"),
   ],
   APPAREL: [
@@ -48,11 +48,11 @@ export const KIND_COLUMNS: Record<Kind, ColDef[]> = {
 /** Keys an operator may edit on this kind's page (plus "note"). */
 export const manualKeys = (kind: Kind) => new Set(KIND_COLUMNS[kind].filter((c) => c.type !== "builtin").map((c) => c.key));
 
-/** List views per kind; "nodesign" needs Dropbox design files and exists for embroidery only. */
+/** List views per kind; "nodesign" needs a Dropbox design folder (Embroidery, Laser). */
 export const KIND_VIEWS: Record<Kind, string[]> = {
   EMBROIDERY: ["todo", "nodesign", "nolabel", "printed", "labelled", "cancelled", "all"],
   CUSTOM_DTF: ["todo", "nolabel", "printed", "labelled", "cancelled", "all"],
-  LASER: ["todo", "nolabel", "printed", "labelled", "cancelled", "all"],
+  LASER: ["todo", "nodesign", "nolabel", "printed", "labelled", "cancelled", "all"],
   APPAREL: ["todo", "nolabel", "printed", "labelled", "cancelled", "all"],
   DTF_TRANSFER: ["todo", "nolabel", "printed", "labelled", "cancelled", "all"],
   OTHER: ["todo", "nolabel", "printed", "labelled", "cancelled", "all"],

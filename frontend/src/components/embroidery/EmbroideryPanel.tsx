@@ -111,7 +111,7 @@ function SyncBadge({ meta }: { meta: Meta }) {
     <div className="emb-syncs">
       <span className="emb-sync off">Auto-sync: ShipStation every 3 min, Dropbox every 1 min ·</span>
       {part("ShipStation", meta.sync.shipstation, "3 minutes")}
-      {meta.kind === "EMBROIDERY" && part("Dropbox", meta.sync.dropbox, "minute")}
+      {meta.sync.dropbox.configured && part("Dropbox", meta.sync.dropbox, "minute")}
       <button className="emb-btn" disabled={sync.isPending} onClick={() => sync.mutate()}>{sync.isPending ? "Syncing…" : "↻ Sync now"}</button>
     </div>
   );

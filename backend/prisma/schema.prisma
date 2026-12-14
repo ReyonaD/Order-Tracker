@@ -522,8 +522,11 @@ model EmbDesignFile {
   size        Int?
   uploadedAt  DateTime?
   createdAt   DateTime  @default(now())
+  /// which Etsy page's Dropbox root the file came from (EMBROIDERY, LASER, …)
+  kind        String    @default("EMBROIDERY")
 
   @@index([orderNumber])
+  @@index([kind, orderNumber])
 }
 
 // The choices of the manual dropdown columns (customerService, orderStatus,

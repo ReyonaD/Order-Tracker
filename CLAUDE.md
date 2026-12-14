@@ -287,8 +287,12 @@ Replaces the hand-filled Google Sheet "EMB-EMBROIDERY ORDERS".
   Shipped/cancelled follow ShipStation; a cancelled order gets orderStatus CANCELED and, unless printed,
   printStatus CANCELED (only when empty — hand-picked values stay). No webhook (polling is enough;
   ShipStation webhooks only send a resource URL anyway). Rate limit 40 req/min — `ssGet` waits on 429.
-- **Designs from Dropbox** (`services/embroideryDropbox.ts`): `EMB_DROPBOX_PATH` listed recursively, then
-  `list_folder/continue` every minute (cursor `dbx_cursor`). Same team-namespace auth as DTF Monitor
+- **Designs from Dropbox** (`services/embroideryDropbox.ts`): one root folder per Etsy page — `EMB_DROPBOX_PATH`
+  (Embroidery, `/PRODUCTION/EMBROIDERY/ORDER`) and `EMB_DROPBOX_PATH_<KIND>` (since 2026-12-14 `EMB_DROPBOX_PATH_LASER=
+  /PRODUCTION/DERI/ORDER`, ~14k files; set one for CUSTOM_DTF/APPAREL to give them a Design column too, plus
+  `bi("design")` in `KIND_COLUMNS` and `nodesign` in `KIND_VIEWS`). Each root is listed recursively, then
+  `list_folder/continue` every minute (cursors `dbx_cursor` / `dbx_cursor_<KIND>`); `EmbDesignFile.kind` says which
+  root a file came from and a page only shows its own root's files. Same team-namespace auth as DTF Monitor
   (`DROPBOX_APP_KEY/SECRET/REFRESH_TOKEN`, `DROPBOX_ROOT_NS`). Order number from the file name (`orderNumberIn`: 10-digit
   Etsy receipt or Amazon 3-7-7) → `EmbDesignFile.orderNumber`; joined by number, so a design uploaded before the order syncs
   still links. Link = `/embroidery/design/:id?token=` → 302 to a Dropbox temporary link.
