@@ -12,7 +12,9 @@ dtfproductionstatus.com; its agent talks back to this app's `/integrations/*`.
 Self-hosted multi-store Shopify order tracker replacing an old Google Sheets + AppSheet +
 Apps Script setup. Backend: Node + TypeScript + Express + Prisma + PostgreSQL. Frontend:
 React + Vite + TS. Deployed on Railway. Business timezone is **Texas / America/Chicago**
-everywhere user-facing (deadlines etc. always shown in Texas time, not the viewer's).
+everywhere user-facing (deadlines etc. always shown in Texas time, not the viewer's). Days are cut at Texas
+midnight everywhere a day is counted: Reports, the All Orders month/day facet and its drill-down filters
+(`monthFilter`/`dayFilter` in routes/orders.ts, fixed 2026-12-17 — they used UTC before, so evening orders landed on the next day).
 
 ## Run locally (dev) — never touches production
 A `docker-compose.dev.yml` runs an **isolated Postgres 18** on `localhost:5544`

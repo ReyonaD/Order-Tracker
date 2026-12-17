@@ -125,23 +125,22 @@ function baseFilters(p: BaseParams): Prisma.OrderWhereInput[] {
   return filters;
 }
 
-// "YYYY-MM" -> a [gte, lt) month range filter (UTC boundaries).
+// The facet panel, its month/day drill-down and Reports all cut days in the business
+// timezone (env.defaultTimezone, Dallas): a day is 00:00–23:59 local, like on the shop floor.
+// "YYYY-MM" -> a [gte, lt) month range filter.
 function monthFilter(month: string): Prisma.OrderWhereInput | null {
-  const m = /^(\d{4})-(\d{2})$/.exec(month);
-  if (!m) return null;
-  const y = Number(m[1]);
-  const mo = Number(m[2]);
-  return { orderDate: { gte: new Date(Date.UTC(y, mo - 1, 1)), lt: new Date(Date.UTC(y, mo, 1)) } };
+  if (!/^\d{4}-\d{2}$/.test(month)) return null;
+  const start = DateTime.fromISO(`${month}-01`, { zone: env.defaultTimezone });
+  if (!start.isValid) return null;
+  return { orderDate: { gte: start.toJSDate(), lt: start.plus({ months: 1 }).toJSDate() } };
 }
 
-// "YYYY-MM-DD" -> a single-day [gte, lt) range filter (UTC).
+// "YYYY-MM-DD" -> a single-day [gte, lt) range filter.
 function dayFilter(day: string): Prisma.OrderWhereInput | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
-  if (!m) return null;
-  const y = Number(m[1]);
-  const mo = Number(m[2]);
-  const d = Number(m[3]);
-  return { orderDate: { gte: new Date(Date.UTC(y, mo - 1, d)), lt: new Date(Date.UTC(y, mo - 1, d + 1)) } };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const start = DateTime.fromISO(day, { zone: env.defaultTimezone });
+  if (!start.isValid) return null;
+  return { orderDate: { gte: start.toJSDate(), lt: start.plus({ days: 1 }).toJSDate() } };
 }
 
 // --- Facet panel: Month -> Day -> group (store or pickup/shipping) counts ---
@@ -175,9 +174,8 @@ orderRouter.get("/facets", async (req, res) => {
   // month -> { total, days: day -> { total, groups: key -> count } }
   const months = new Map<string, { total: number; days: Map<string, { total: number; groups: Map<string, number> }> }>();
   for (const r of rows) {
-    const iso = r.orderDate.toISOString();
-    const month = iso.slice(0, 7);
-    const day = iso.slice(0, 10);
+    const day = DateTime.fromJSDate(r.orderDate).setZone(env.defaultTimezone).toISODate() as string;
+    const month = day.slice(0, 7);
     const key = by === "pickup" ? (r.isPickup ? "Pickup" : "Shipping") : r.storeCode;
 
     let m = months.get(month);
