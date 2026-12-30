@@ -16,6 +16,7 @@ import FinancePanel from "../components/FinancePanel";
 import PurchasesPanel from "../components/purchases/PurchasesPanel";
 import ChasePanel from "../components/ChasePanel";
 import FloorQueuePanel from "../components/FloorQueuePanel";
+import DispatchPanel from "../components/DispatchPanel";
 import StockPanel from "../components/stock/StockPanel";
 import EmbroideryPanel from "../components/embroidery/EmbroideryPanel";
 import { KIND_LABEL, VIEW_KIND } from "../components/embroidery/kinds";
@@ -63,14 +64,15 @@ export default function OrdersPage() {
   // Finance is sensitive: admins do NOT get it automatically — the explicit
   // (password-gated) canViewFinance flag is required for everyone.
   const canFinance = !!acc?.canViewFinance;
+  const canDispatch = accRole === "ADMIN" || !!acc?.canDispatch;
   // a tab the previewed role can't open falls back to All Orders
   useEffect(() => {
     const allowed: Record<string, boolean> = {
-      reports: canReports, sheets: canSheets, staff: canStaff, finance: canFinance, purchases: canFinance,
+      reports: canReports, sheets: canSheets, staff: canStaff, finance: canFinance, purchases: canFinance, dispatch: canDispatch,
       ...Object.fromEntries(Object.keys(VIEW_KIND).map((v) => [v, canEmbroidery])),
     };
     if (allowed[activeView] === false) { setActiveView("all"); setPlatformState("shopify"); }
-  }, [activeView, canReports, canSheets, canStaff, canFinance, canEmbroidery]);
+  }, [activeView, canReports, canSheets, canStaff, canFinance, canEmbroidery, canDispatch]);
   const isReports = activeView === "reports";
   const isSheets = activeView === "sheets";
   const isStaff = activeView === "staff";
@@ -78,10 +80,11 @@ export default function OrdersPage() {
   const isPurchases = activeView === "purchases";
   const isChase = activeView === "chase";
   const isFloor = activeView === "floor";
+  const isDispatch = activeView === "dispatch";
   const isStock = activeView === "stock";
   const etsyKind = VIEW_KIND[activeView];
   const isEmbroidery = !!etsyKind;
-  const isPanel = isReports || isSheets || isStaff || isFinance || isPurchases || isChase || isFloor || isStock || isEmbroidery || embroideryOnly;
+  const isPanel = isReports || isSheets || isStaff || isFinance || isPurchases || isChase || isFloor || isDispatch || isStock || isEmbroidery || embroideryOnly;
   const view = useMemo(() => VIEWS.find((v) => v.key === activeView) ?? VIEWS[0], [activeView]);
 
   // Single-store views break the facet down by pickup/shipping; multi-store views by store.
@@ -151,6 +154,7 @@ export default function OrdersPage() {
         canStaff={canStaff}
         canEmbroidery={canEmbroidery}
         canFinance={canFinance}
+        canDispatch={canDispatch}
         embroideryOnly={embroideryOnly}
         platform={embroideryOnly ? "etsy" : platform}
         onPlatform={setPlatform}
@@ -196,7 +200,7 @@ export default function OrdersPage() {
 
       <div className="main">
         <header className="topbar">
-          <div className="topbar-title"><span className={`platform-tag ${embroideryOnly || platform === "etsy" ? "etsy" : "shopify"}`}>{embroideryOnly || platform === "etsy" ? "Etsy" : "Shopify"}</span>{isChase ? "Chase list" : isFloor ? "Floor queue" : isReports ? "Reports" : isSheets ? "Sheets" : isStaff ? "Staff" : isFinance ? "Finance" : isPurchases ? "Purchases" : isStock ? "Stock Inventory" : etsyKind ? KIND_LABEL[etsyKind] : embroideryOnly ? "Embroidery" : view.label}</div>
+          <div className="topbar-title"><span className={`platform-tag ${embroideryOnly || platform === "etsy" ? "etsy" : "shopify"}`}>{embroideryOnly || platform === "etsy" ? "Etsy" : "Shopify"}</span>{isChase ? "Chase list" : isFloor ? "Floor queue" : isDispatch ? "Dispatch" : isReports ? "Reports" : isSheets ? "Sheets" : isStaff ? "Staff" : isFinance ? "Finance" : isPurchases ? "Purchases" : isStock ? "Stock Inventory" : etsyKind ? KIND_LABEL[etsyKind] : embroideryOnly ? "Embroidery" : view.label}</div>
           {!isPanel && (
             <>
               <input
@@ -287,6 +291,8 @@ export default function OrdersPage() {
           <StockPanel />
         ) : etsyKind && canEmbroidery ? (
           <EmbroideryPanel kind={etsyKind} />
+        ) : isDispatch && canDispatch ? (
+          <DispatchPanel />
         ) : isFloor ? (
           <FloorQueuePanel onOpenInOrders={(code) => { setActiveView("all"); setFacet(emptyFacet); setStatusFilter(""); setSearch(code); setPage(1); }} />
         ) : (

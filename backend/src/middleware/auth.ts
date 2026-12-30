@@ -159,3 +159,19 @@ export function requireRole(...roles: string[]) {
     next();
   };
 }
+
+/** Dispatch screen (every print center's load; later: moving an order to another print
+ *  center). Admins always have it; others need the canDispatch flag the owner grants. */
+export async function requireDispatcher(req: Request, res: Response, next: NextFunction): Promise<void> {
+  if (!req.user) {
+    res.status(401).json({ status: "error", message: "Not authenticated" });
+    return;
+  }
+  if (req.user.role === "ADMIN") { next(); return; }
+  const u = await prisma.user.findUnique({ where: { id: req.user.id }, select: { canDispatch: true } });
+  if (!u?.canDispatch) {
+    res.status(403).json({ status: "error", code: "forbidden", message: "Dispatch access required" });
+    return;
+  }
+  next();
+}

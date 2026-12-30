@@ -218,6 +218,58 @@ ORDERS (the products CSV export has metaobject handles like `dark-grey` that do 
 in real orders matched. A linked line whose variant matches nothing is logged as StockAudit `shopify.unmatched`
 (new color/renamed product → add the product / fix its `shopifyKey`). Refunds/order edits don't change stock.
 
+## Destination routing (built 2026-12-28…30 on branch `routing-shadow` — NOT LIVE, everything defaults to off)
+Goal: a Shopify **shipping** order is printed at the production office whose label is cheapest, the label is
+bought from that office's address, and nobody chooses anything. Pickup orders are never changed by the engine.
+The owner's plan (Turkish, decisions + stages + test matrix): `docs/routing-plan.md` (not in git). DTF Monitor
+moves the files (its CLAUDE.md, "Destination routing — file distributor").
+- **Offices:** engine targets `DETROIT` / `NASHVILLE`, everything else is `TEXAS` (home office per store). Folder
+  tree on Dropbox: `1-DTF/<Cheetah|Dallas|Detroit|Houston|Mesquite|Nashville>/<GLITTER|GLOW|PICKUP|SHIPPING|UV>`.
+- **Decision** (`services/routing.ts`, pure, tested): cheapest office from the price table, kept at home unless the
+  saving is ≥ $0.50; garment orders stay in Texas; expedited only before 16:00 **candidate-office local time**;
+  per-office daily inch caps (DTF / UV), pause, work days; Sunday orders are routed normally and count against no cap.
+  Price table (`priceTable.ts`) = medians of labels actually bought, fed by `labelPrices.ts` (ShipStation shipments of
+  the Shopify account + Shopify Shipping label costs through ShopifyQL, per-store apps).
+- **Modes** (Admin › Routing, `AppConfig` key `routing`): `OFF` (default; nothing runs, no outside call) · `SHADOW`
+  (records what it would do in `Order.shadow*` + `RouteEvent`, changes nothing) · `LIVE` (assigns `Order.routeOffice`
+  under a DB lock so 50 orders in one second cannot overrun a cap). `LIVE` and "File distribution" are refused unless
+  the server was started with **`ROUTING_ALLOW_LIVE=1`**.
+- **Files** (`routeFolder.ts`, `routeAnswer.ts`): DTF Monitor asks `POST /integrations/route` (file name + code →
+  folder, reason) and `GET /integrations/route/changes`; a dispatcher's choice (`Order.printCenter`) beats every rule.
+- **Dispatch page** (sidebar "Dispatch", permission `User.canDispatch`, admins always): load per office and machine
+  (from DTF Monitor `/api/route/load`), find an order, send it to any of the six print centers, release a sheet from a
+  machine remotely. Pickup orders can be moved too (the pickup place does not change).
+- **Ship-from in ShipStation** (`services/shipFrom.ts`, `ssClient.ts`, table `ShipFromSync`, Admin › Routing section):
+  for an order really assigned to Detroit/Nashville the writer sets `advancedOptions.warehouseId` of the ShipStation
+  order — v1 has no partial update, so it reads the order, changes that one field and posts the whole record back
+  (`/orders/createorder`), then re-reads and compares; **any other difference switches the writer OFF by itself**.
+  Second look after 10 min; rewritten once if something put the old location back, then listed. Never touches orders
+  that are shipped, cancelled, split/merged, or fulfilled here. The address follows the office of the first printed
+  sheet's machine. Switch `OFF | DRY | ON` (`DRY` writes nothing, shows what it would write, also while the engine is
+  in SHADOW); `ON` writes only when the server runs with **`ROUTING_ALLOW_SHIPFROM=1`**. Its settings are saved only
+  through `PUT /routing/shipfrom` (the main routing save cannot change them). Locations: PRODUCTION DETROIT 2573557,
+  PRODUCTION NASHVILLE 2632849 (detected by name).
+- **ShipStation imports Shopify orders only about every 2 h 40 min** (measured 2026-12-30: median 95 min after the
+  order). The writer therefore waits: one "recently imported" list call per 30 s pass, the order is written the
+  minute it appears; listed as missing after 8 h. `shipFrom.refreshMinutes` (off by default, 5–240) asks ShipStation
+  to refresh its stores (`POST /stores/refreshstore`) on that interval — also needs `ROUTING_ALLOW_SHIPFROM=1`.
+- **Env the routing code reads:** `SS_SHOPIFY_API_KEY/SECRET` (ShipStation account of the Shopify stores — NOT the
+  Etsy account's `SS_API_*`), `SHOPIFY_APP_<STORE>_CLIENT_ID/SECRET` (label costs; Cheetah and Promo exist),
+  `DTF_MONITOR_URL` + `DTF_MONITOR_API_KEY`, `ROUTING_ALLOW_LIVE`, `ROUTING_ALLOW_SHIPFROM`. `SS_API_BASE` is honoured
+  only for `http://127.0.0.1` / `localhost` (the rehearsal's stand-in).
+- **Migrations (all additive):** `20261228100000_routing_shadow`, `20261229100000_routing_live`,
+  `20261229200000_dispatch_permission`, `20261229210000_dispatch_move`, `20261230100000_ship_from`.
+- **Tests:** `cd backend && npm test` (47). **Rehearsal:** `npm run rehearsal:ot` = a cut-down server on
+  127.0.0.1:3200 with its own database (`ot_rehearsal`), no live keys, no scheduled jobs; DTF Monitor's
+  `rehearsal/matrix.py` drives it (68 scenarios). **Local shadow on a copy of production:** `npm run routing:refresh`
+  (copies new orders into local `ot_routing`, read-only on production) and `npm run routing:local` (viewer on :3100).
+  `scripts/shipfrom_dry.ts` = what the writer would do, read-only against the real ShipStation account.
+- **Not verified yet (2026-12-30):** no write has ever gone to the real ShipStation account — the first one is a
+  single test order with the owner's go; a real store-refresh request likewise.
+- **Going live is staged; every step needs the owner's go** (deploy with mode OFF → file distribution at the end of a
+  day → engine SHADOW on production → narrow LIVE pilot). Never start the full server locally against a copy of
+  production data.
+
 ## Delivery (planned, mostly not built here)
 PICASSO local delivery uses Shopify native Local Delivery + the EasyRoutes app, NOT a custom
 build. Phase 2 (future): OT adds a `ready-to-deliver` Shopify tag when a delivery order is

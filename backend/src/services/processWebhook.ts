@@ -4,6 +4,7 @@ import { handleOrderCreation } from "./orderCreation";
 import { handleFulfillment } from "./fulfillment";
 import { handleCancellation } from "./cancellation";
 import { restockCancelledShopifyOrder, stockForShopifyOrder } from "./stockShopify";
+import { recordDecision, voidDecision } from "./routingStore";
 
 export interface ProcessResult {
   kind: "creation" | "fulfillment" | "cancellation";
@@ -21,7 +22,7 @@ export async function processWebhook(
   data: ShopifyOrderPayload
 ): Promise<ProcessResult> {
   const kind = classifyWebhook(topic, data);
-  let result: { status: string; orderName?: string };
+  let result: { status: string; orderName?: string; id?: string };
 
   if (kind === "cancellation") {
     result = await handleCancellation(store.id, data);
@@ -37,6 +38,15 @@ export async function processWebhook(
     else if (kind === "creation") await stockForShopifyOrder(store, data);
   } catch (e) {
     console.warn(`Shopify stock (${store.code} ${data.name ?? ""}):`, (e as Error).message);
+  }
+
+  // Routing: decide once for a new shipping order (SHADOW: only noted; LIVE: assigned).
+  // Not awaited — it must never slow down or fail the webhook — and a no-op while routing
+  // is OFF (the default). A cancelled order gives its inches back to the office's quota.
+  if (kind === "creation" && result.id) {
+    recordDecision(result.id).catch((e) => console.warn(`Routing (${store.code} ${data.name ?? ""}):`, (e as Error).message));
+  } else if (kind === "cancellation" && result.id) {
+    voidDecision(result.id).catch((e) => console.warn(`Routing, cancellation (${store.code} ${data.name ?? ""}):`, (e as Error).message));
   }
 
   const unmatched = result.status === "not_found";

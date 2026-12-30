@@ -13,6 +13,7 @@ export interface User {
   canViewEmbroidery?: boolean;
   canViewFinance?: boolean;
   canManageStock?: boolean;
+  canDispatch?: boolean;
 }
 
 export interface StoreRef {
@@ -108,6 +109,7 @@ export interface AdminUser {
   canViewEmbroidery: boolean;
   canViewFinance: boolean;
   canManageStock: boolean;
+  canDispatch: boolean;
   createdAt: string;
 }
 

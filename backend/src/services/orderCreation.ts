@@ -8,6 +8,7 @@ import {
   ShopifyOrderPayload,
   buildOrderUrl,
   extractOrderId,
+  extractShipTo,
   normalizeOrderName,
 } from "./shopify";
 
@@ -15,6 +16,7 @@ export interface CreationResult {
   status: "created" | "duplicate";
   orderName: string;
   orderId: string;
+  id: string; // our own row id
 }
 
 /**
@@ -51,13 +53,14 @@ export async function handleOrderCreation(
   // Shopify order total (total_price), fall back to current_total_price.
   const rawTotal = data.total_price ?? data.current_total_price;
   const totalPrice = rawTotal != null && !isNaN(Number(rawTotal)) ? Number(rawTotal) : null;
+  const shipTo = extractShipTo(data);
 
   const existing = await prisma.order.findUnique({
     where: { shopifyOrderId: orderId },
     select: { id: true },
   });
 
-  await prisma.order.upsert({
+  const saved = await prisma.order.upsert({
     where: { shopifyOrderId: orderId },
     create: {
       shopifyOrderId: orderId,
@@ -77,6 +80,7 @@ export async function handleOrderCreation(
       orderUrl,
       status: "NEW",
       uploadStatus: autoUploadStatus,
+      ...shipTo,
     },
     update: {
       // On a re-delivery, refresh Shopify-sourced fields but never clobber
@@ -93,12 +97,16 @@ export async function handleOrderCreation(
       categoryMeasures,
       totalPrice,
       orderUrl,
+      // a re-delivery without an address block must not wipe the stored destination
+      ...(data.shipping_address ? shipTo : {}),
     },
+    select: { id: true },
   });
 
   return {
     status: existing ? "duplicate" : "created",
     orderName,
     orderId,
+    id: saved.id,
   };
 }

@@ -19,11 +19,12 @@ interface Props {
   /** "View as" EMBROIDERY: that role sees nothing but the Embroidery page */
   embroideryOnly?: boolean;
   canFinance?: boolean;
+  canDispatch?: boolean;
 }
 
 const GROUP_ORDER: ViewDef["group"][] = ["all", "stores", "production", "deadline", "status"];
 
-export default function Sidebar({ activeView, onSelect, platform, onPlatform, canReports, canSheets, canStaff, canEmbroidery, canFinance, embroideryOnly }: Props) {
+export default function Sidebar({ activeView, onSelect, platform, onPlatform, canReports, canSheets, canStaff, canEmbroidery, canFinance, canDispatch, embroideryOnly }: Props) {
   const item = (key: string, label: string, extra = "") => (
     <button className={`sidebar-item sidebar-reports ${extra} ${activeView === key ? "active" : ""}`} onClick={() => onSelect(key)}>
       {label}
@@ -66,6 +67,7 @@ export default function Sidebar({ activeView, onSelect, platform, onPlatform, ca
           {/* Chase list is production-critical: everyone sees it. */}
           {item("chase", "🔥 Chase list")}
           {item("floor", "🖨 Floor queue")}
+          {canDispatch && item("dispatch", "🧭 Dispatch", "sidebar-sub")}
           {item("stock", "📦 Stock Inventory")}
           {canReports && item("reports", "📊 Reports")}
           {canSheets && item("sheets", "🧾 Sheets")}

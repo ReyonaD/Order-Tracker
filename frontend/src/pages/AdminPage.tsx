@@ -5,11 +5,12 @@ import DropdownsAdmin from "../components/admin/DropdownsAdmin";
 import StoresAdmin from "../components/admin/StoresAdmin";
 import EventsAdmin from "../components/admin/EventsAdmin";
 import PermissionsAdmin from "../components/admin/PermissionsAdmin";
+import RoutingAdmin from "../components/admin/RoutingAdmin";
 
-type Tab = "users" | "permissions" | "dropdowns" | "stores" | "events";
+type Tab = "users" | "permissions" | "dropdowns" | "stores" | "events" | "routing";
 
 export default function AdminPage() {
-  const [tab, setTab] = useState<Tab>("users");
+  const [tab, setTab] = useState<Tab>(window.location.hash === "#routing" ? "routing" : "users");
 
   return (
     <div className="admin-page">
@@ -22,6 +23,7 @@ export default function AdminPage() {
           <button className={tab === "dropdowns" ? "active" : ""} onClick={() => setTab("dropdowns")}>Dropdowns</button>
           <button className={tab === "stores" ? "active" : ""} onClick={() => setTab("stores")}>Stores</button>
           <button className={tab === "events" ? "active" : ""} onClick={() => setTab("events")}>Webhooks</button>
+          <button className={tab === "routing" ? "active" : ""} onClick={() => setTab("routing")}>Routing</button>
         </div>
       </header>
       <div className="admin-body">
@@ -30,6 +32,7 @@ export default function AdminPage() {
         {tab === "dropdowns" && <DropdownsAdmin />}
         {tab === "stores" && <StoresAdmin />}
         {tab === "events" && <EventsAdmin />}
+        {tab === "routing" && <RoutingAdmin />}
       </div>
     </div>
   );

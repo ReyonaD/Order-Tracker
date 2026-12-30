@@ -24,6 +24,9 @@ import { purchaseRouter } from "./routes/purchases";
 import { resumePendingReads } from "./services/purchaseReader";
 import { embroideryRouter, startEmbroideryJobs } from "./routes/embroidery";
 import { barcodeRouter } from "./routes/barcode";
+import { routingRouter } from "./routes/routing";
+import { dispatchRouter } from "./routes/dispatch";
+import { startRoutingJobs } from "./services/routingJobs";
 
 const app = express();
 
@@ -57,6 +60,8 @@ app.use("/embroidery", embroideryRouter);
 app.use("/barcode", barcodeRouter);
 app.use("/chase", chaseRouter);
 app.use("/stock", stockRouter);
+app.use("/routing", routingRouter);
+app.use("/dispatch", dispatchRouter);
 
 // In production, serve the built React app from the same origin (single-service deploy).
 // API routes are registered above, so they win; everything else falls back to index.html.
@@ -72,6 +77,7 @@ const server = app.listen(env.port, () => {
   startStockJobs();
   resumePendingReads().catch((e) => console.error("Purchases resume:", e));
   startEmbroideryJobs();
+  startRoutingJobs();
 });
 
 // Graceful shutdown

@@ -4,6 +4,7 @@ import { ShopifyOrderPayload, extractOrderId, normalizeOrderName } from "./shopi
 export interface CancellationResult {
   status: "cancelled" | "not_found";
   orderName?: string;
+  id?: string;
 }
 
 /**
@@ -40,5 +41,5 @@ export async function handleCancellation(
     data: { status: "CANCELLED" },
   });
 
-  return { status: "cancelled", orderName: order.orderName };
+  return { status: "cancelled", orderName: order.orderName, id: order.id };
 }

@@ -21,12 +21,13 @@ export default function UsersAdmin() {
   const [canViewEmbroidery, setCanViewEmbroidery] = useState(false);
   const [canViewFinance, setCanViewFinance] = useState(false);
   const [canManageStock, setCanManageStock] = useState(false);
+  const [canDispatch, setCanDispatch] = useState(false);
   const [error, setError] = useState("");
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["users"] });
 
   const create = useMutation({
-    mutationFn: (financePassword?: string) => api.post("/users", { email, name, password, role, canViewReports, canViewSheets, canViewStaff, canViewEmbroidery, canViewFinance, canManageStock, financePassword }),
+    mutationFn: (financePassword?: string) => api.post("/users", { email, name, password, role, canViewReports, canViewSheets, canViewStaff, canViewEmbroidery, canViewFinance, canManageStock, canDispatch, financePassword }),
     onSuccess: () => {
       setEmail(""); setName(""); setPassword(""); setRole("DESIGNER"); setCanViewReports(false); setCanViewSheets(false); setCanViewStaff(false); setCanViewEmbroidery(false); setCanViewFinance(false); setCanManageStock(false); setError("");
       invalidate();
@@ -94,6 +95,9 @@ export default function UsersAdmin() {
           <label className="inline-check" title="May receive stock, transfer, reverse and edit products">
             <input type="checkbox" checked={canManageStock} onChange={(e) => setCanManageStock(e.target.checked)} /> Stock
           </label>
+          <label className="inline-check" title="Dispatch screen: every print center's load">
+            <input type="checkbox" checked={canDispatch} onChange={(e) => setCanDispatch(e.target.checked)} /> Dispatch
+          </label>
           <label className="inline-check" title="Grant access to the Finance tab">
             <input type="checkbox" checked={canViewFinance} onChange={(e) => setCanViewFinance(e.target.checked)} /> Finance
           </label>
@@ -104,7 +108,7 @@ export default function UsersAdmin() {
 
       <table className="admin-table">
         <thead>
-          <tr><th>Name</th><th>Email</th><th>Role</th><th>Active</th><th>Reports</th><th>Sheets</th><th>Staff</th><th>Etsy</th><th>Stock</th><th>Finance</th><th>Actions</th></tr>
+          <tr><th>Name</th><th>Email</th><th>Role</th><th>Active</th><th>Reports</th><th>Sheets</th><th>Staff</th><th>Etsy</th><th>Stock</th><th>Dispatch</th><th>Finance</th><th>Actions</th></tr>
         </thead>
         <tbody>
           {(data?.users ?? []).map((u) => (
@@ -138,6 +142,10 @@ export default function UsersAdmin() {
               <td>
                 <input type="checkbox" checked={u.canManageStock} title="Stock management: receive, transfer, reverse, products"
                   onChange={(e) => patch.mutate({ id: u.id, data: { canManageStock: e.target.checked } })} />
+              </td>
+              <td>
+                <input type="checkbox" checked={u.canDispatch} title="Dispatch screen: every print center's load"
+                  onChange={(e) => patch.mutate({ id: u.id, data: { canDispatch: e.target.checked } })} />
               </td>
               <td>
                 <input type="checkbox" checked={u.canViewFinance} title="Finance tab access (password-protected)"

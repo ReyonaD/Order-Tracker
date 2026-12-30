@@ -12,7 +12,12 @@
     "migrate": "prisma migrate dev",
     "migrate:deploy": "prisma migrate deploy",
     "seed": "ts-node prisma/seed.ts",
-    "studio": "prisma studio"
+    "studio": "prisma studio",
+    "test": "node -r ts-node/register/transpile-only --test tests/*.test.ts",
+    "routing:refresh": "ts-node --transpile-only scripts/shadow_refresh.ts",
+    "routing:local": "ts-node --transpile-only scripts/routing_local.ts",
+    "routing:files": "ts-node --transpile-only scripts/shadow_files.ts",
+    "rehearsal:ot": "ts-node --transpile-only scripts/rehearsal_server.ts"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"

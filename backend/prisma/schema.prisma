@@ -38,6 +38,9 @@ model User {
   // Stock Inventory is visible to everyone; this grants receiving, transfers,
   // reversals and the product list (ADMIN always has it).
   canManageStock Boolean  @default(false)
+  // Dispatch screen: sees every print center's load and (later) moves an order to
+  // another print center. Granted per account by the owner (ADMIN always has it).
+  canDispatch    Boolean  @default(false)
   // Per-user UI preferences: current column layout + saved presets (JSON).
   preferences    Json?
   createdAt      DateTime @default(now())
@@ -198,6 +201,31 @@ model Order {
   machineName      String? // M: which machine the file was printed on (dropdown)
   printStatusAt    DateTime? // when printStatus last changed (floor report or manual edit)
 
+  // --- Destination, from the creation webhook's shipping_address (routing) ---
+  shipState   String? // 2-letter province code, e.g. "MI"
+  shipZip     String? // 5-digit ZIP
+  shipCountry String? // country code, e.g. "US"
+  shipBiz     Boolean? // the address has a company name (carriers price business addresses lower)
+
+  // --- Routing, SHADOW mode: what the engine would have decided. Recorded only;
+  //     no screen, folder or agent reads these (docs/routing-plan.md, stage A1). ---
+  shadowOffice String? // TEXAS | DETROIT | NASHVILLE
+  shadowRule   String? // rule that decided, e.g. "K7"
+  shadowSaving Float? // estimated label saving vs. the default office, in $
+  shadowAt     DateTime?
+
+  // --- Routing, LIVE mode: the office this shipping order is assigned to. The file
+  //     distributor and the ship-from writer follow it (docs/routing-plan.md, stage A2+). ---
+  routeOffice String? // TEXAS | DETROIT | NASHVILLE
+  routeRule   String? // rule that decided ("K10"…), or "MANUAL"
+  routeAt     DateTime?
+  routeBy     String? // null = the engine; otherwise who changed it by hand
+  // Dispatch (plan stage S): a dispatcher sent this order to another print center by hand.
+  // One of Cheetah | Dallas | Detroit | Houston | Mesquite | Nashville; null = the rules decide.
+  printCenter   String?
+  printCenterAt DateTime?
+  printCenterBy String?
+
   image  OrderImage?
   sheets Sheet[] // per-sheet print progress reported by DTF Monitor
 
@@ -207,6 +235,93 @@ model Order {
   @@index([storeCode])
   @@index([status])
   @@index([orderDate])
+}
+
+// Routing decision log (docs/routing-plan.md 3.1). One row per decision: SHADOW (recorded
+// only), SIM (simulator replay, tagged with runId) or, later, LIVE. `detail` keeps what the
+// decision was based on (prices per office, service, zone, weight, inches, quota) so it can
+// be explained afterwards.
+model RouteEvent {
+  id            String   @id @default(cuid())
+  mode          String // SHADOW | SIM | LIVE
+  runId         String? // simulator run
+  orderId       String
+  orderName     String
+  storeCode     String
+  orderDate     DateTime
+  office        String // decision: TEXAS | DETROIT | NASHVILLE
+  defaultOffice String // the store's home office (what happens today)
+  rule          String // K0..K10
+  saving        Float? // estimated $ saved vs. the default office
+  prodDay       String? // production day at the decided office, "2026-12-28" (quota bucket; null = not counted)
+  dtfInches     Float    @default(0)
+  uvInches      Float    @default(0)
+  detail        Json
+  superseded    Boolean  @default(false) // replaced by a later event (manual change, cancellation): no longer counts for the quota
+  at            DateTime @default(now())
+
+  @@index([orderId])
+  @@index([mode, orderDate])
+  @@index([mode, office, prodDay])
+  @@index([runId])
+}
+
+// Ship-from writer (docs/routing-plan.md §3.3, stage E1): one row per shipping order whose
+// ShipStation ship-from location the system set, tried to set, or (dry run) would set.
+// Nothing here is read by the engine or the file distributor.
+model ShipFromSync {
+  id             String    @id @default(cuid())
+  orderId        String    @unique
+  orderName      String
+  storeCode      String
+  office         String // where the label has to come from now: DETROIT | NASHVILLE | TEXAS
+  real           Boolean   @default(true) // false = the order was only shadowed (dry run): never written
+  state          String // WAITING | DRY | WRITTEN | OK | LOCKED | MISSING | AMBIGUOUS | ERROR | SKIPPED
+  note           String? // in words, shown in Admin › Routing
+  ssOrderId      String? // ShipStation's order id
+  prevWarehouse  Int? // the ship-from location before our first write (put back when the order returns to Texas)
+  wroteWarehouse Int?
+  tries          Int       @default(0)
+  reverts        Int       @default(0) // times something else put the old location back
+  firstAt        DateTime  @default(now())
+  nextAt         DateTime  @default(now()) // not looked at before this
+  writtenAt      DateTime?
+  checkedAt      DateTime?
+  updatedAt      DateTime  @updatedAt
+
+  @@index([state, nextAt])
+  @@index([firstAt])
+}
+
+// Every bought shipping label we can see, with what was really paid. Feeds the price
+// table of the routing engine (rule K7: cheapest office). Sources: the Shopify-orders
+// ShipStation account (Detroit / Nashville labels) and Shopify Shipping label costs read
+// with ShopifyQL (Texas labels). Updated continuously, so price changes are followed.
+model LabelPrice {
+  id         String   @id @default(cuid())
+  source     String // "shipstation" | "shopify"
+  sourceId   String // shipment id, or store|order|day|service|weight|n for Shopify rows
+  office     String // where the label was bought from: TEXAS | DETROIT | NASHVILLE | OTHER
+  storeCode  String?
+  orderName  String? // "#1234" (OT form), when known
+  carrier    String
+  rawService String
+  service    String // ground | 2day | nextday | other
+  originZip  String?
+  destZip    String?
+  destState  String?
+  destBiz    Boolean? // destination address had a company name
+  zone       Int? // distance band 2..8 from origin to destination ZIP prefix
+  weightLb   Float?
+  cost       Float
+  labelDate  DateTime
+  voided     Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([source, sourceId])
+  @@index([office, service, labelDate])
+  @@index([orderName])
 }
 
 // One gang-sheet part of an order, as tracked on the print floor (DTF Monitor agent

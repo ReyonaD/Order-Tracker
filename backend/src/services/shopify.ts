@@ -14,6 +14,7 @@ export interface ShopifyOrderPayload {
   shop_domain?: string;
   store?: string;
   shipping_lines?: Array<{ title?: string }>;
+  shipping_address?: { province_code?: string | null; zip?: string | null; country_code?: string | null; company?: string | null } | null;
   total_price?: string | number;
   current_total_price?: string | number;
   line_items?: Array<{ name?: string; title?: string; description?: string; price?: string; quantity?: number }>;
@@ -39,6 +40,22 @@ export function extractOrderId(data: ShopifyOrderPayload): string {
     if (m && m[1]) return m[1];
   }
   return String(data.name || "").replace("#", "");
+}
+
+/**
+ * Where the order ships to, reduced to what routing needs: state, 5-digit ZIP, country and
+ * whether the address names a company. All null when the order has no shipping address
+ * (pickups). No name or street is kept.
+ */
+export function extractShipTo(data: ShopifyOrderPayload) {
+  const a = data.shipping_address;
+  if (!a) return { shipState: null, shipZip: null, shipCountry: null, shipBiz: null };
+  return {
+    shipState: (a.province_code || "").trim().toUpperCase() || null,
+    shipZip: String(a.zip ?? "").match(/\d{5}/)?.[0] ?? null,
+    shipCountry: (a.country_code || "").trim().toUpperCase() || null,
+    shipBiz: !!(a.company || "").trim(),
+  };
 }
 
 /** Build the Shopify admin order URL for a store. */

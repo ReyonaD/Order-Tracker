@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { prisma } from "../db";
 import { env } from "../env";
+import { routeChanges, routeFiles } from "../services/routeAnswer";
 
 // Machine-to-machine endpoints (no user login). Protected by a shared API key so
 // the DTF printer agent server can mark orders printed instead of writing to Sheets.
@@ -18,6 +19,26 @@ export function checkKey(req: Request, res: Response, next: NextFunction): void 
 
 integrationRouter.get("/ping", checkKey, (_req, res) => {
   res.json({ status: "ok" });
+});
+
+// File distributor (DTF Monitor): where does each of these print files go in the
+// <office>/<type> tree? Order Tracker decides, DTF Monitor moves. `distributor: false`
+// means "move nothing" — the switch lives in Admin › Routing.
+const routeSchema = z.object({
+  files: z.array(z.object({ name: z.string().min(1).max(400), code: z.string().max(40).default("") })).max(300),
+});
+integrationRouter.post("/route", checkKey, async (req, res) => {
+  const parsed = routeSchema.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ status: "error", message: "files: [{ name, code }] required" }); return; }
+  res.json({ status: "success", ...(await routeFiles(parsed.data.files)) });
+});
+
+// Orders whose office an admin changed, or that were cancelled, since `since` (ISO time) —
+// the distributor re-checks the files it already placed for them.
+integrationRouter.get("/route/changes", checkKey, async (req, res) => {
+  const since = new Date(String(req.query.since || ""));
+  if (isNaN(since.getTime())) { res.status(400).json({ status: "error", message: "since (ISO time) required" }); return; }
+  res.json({ status: "success", now: new Date().toISOString(), changes: await routeChanges(since) });
 });
 
 // Lookup an order's print status by code — used by the agent to warn about a

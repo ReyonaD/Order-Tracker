@@ -3,7 +3,7 @@
 // name/variant (M = length); SKUs are unreliable. Classification mirrors the
 // frontend itemClassify.ts so the numbers match what's shown in the Item cell.
 
-const GARMENT = /t-?shirt|\btee\b|sweat\s?shirt|hoodie|hooded|bella|canvas|gildan|comfort colors|apparel/;
+export const GARMENT = /t-?shirt|\btee\b|sweat\s?shirt|hoodie|hooded|bella|canvas|gildan|comfort colors|apparel/;
 const LENGTH_TYPES = new Set(["DTF", "UV", "Sublimation"]);
 
 export function classifyItem(name: string): string | null {
