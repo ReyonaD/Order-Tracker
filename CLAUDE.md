@@ -225,7 +225,18 @@ ORDERS (the products CSV export has metaobject handles like `dark-grey` that do 
 in real orders matched. A linked line whose variant matches nothing is logged as StockAudit `shopify.unmatched`
 (new color/renamed product → add the product / fix its `shopifyKey`). Refunds/order edits don't change stock.
 
-## Destination routing (built 2026-12-28…30 on branch `routing-shadow` — NOT LIVE, everything defaults to off)
+## Destination routing (built 2026-12-28…30; code in production since 2026-12-30 16:00 CST with everything OFF)
+**State in production (2026-12-30):** deployed on the owner's go ("order trackerin güncel halini aktif edelim …
+dosya paylaşımını etkinleştirmeyelim"); the owner switched the mode to **SHADOW** (records only) in Admin › Routing at
+16:07 the same day; ship-from writer OFF, File distribution off, nobody has the Dispatch permission (the 5 admins see
+the page). Railway has **neither `ROUTING_ALLOW_LIVE` nor
+`ROUTING_ALLOW_SHIPFROM`**, so LIVE, File distribution, moving an order and real ShipStation writes are refused even
+if someone switches them on; the label-price keys (`SS_SHOPIFY_API_*`, `SHOPIFY_APP_CHEETAH_*`, `SHOPIFY_APP_PROMO_*`, read-only use) were added
+at 16:16 with the owner's permission — the first read brought 1,698 ShipStation labels. The owner also set the
+ship-from writer to **DRY** with refresh 10 min; the refresh request is not sent while `ROUTING_ALLOW_SHIPFROM` is
+missing (it is not a read). The Dropbox folders are still the old layout — nothing in this state looks at or moves a file.
+The Dispatch page shows "DTF Monitor responded 401" until DTF Monitor's routing version (`/api/route/*`) is deployed.
+New shipping orders get `shipState/shipZip/shipCountry/shipBiz` filled from now on.
 Goal: a Shopify **shipping** order is printed at the production office whose label is cheapest, the label is
 bought from that office's address, and nobody chooses anything. Pickup orders are never changed by the engine.
 The owner's plan (Turkish, decisions + stages + test matrix): `docs/routing-plan.md` (not in git). DTF Monitor
@@ -271,10 +282,12 @@ moves the files (its CLAUDE.md, "Destination routing — file distributor").
   `rehearsal/matrix.py` drives it (68 scenarios). **Local shadow on a copy of production:** `npm run routing:refresh`
   (copies new orders into local `ot_routing`, read-only on production) and `npm run routing:local` (viewer on :3100).
   `scripts/shipfrom_dry.ts` = what the writer would do, read-only against the real ShipStation account.
-- **Not verified yet (2026-12-30):** no write has ever gone to the real ShipStation account — the first one is a
-  single test order with the owner's go; a real store-refresh request likewise.
-- **Going live is staged; every step needs the owner's go** (deploy with mode OFF → file distribution at the end of a
-  day → engine SHADOW on production → narrow LIVE pilot). Never start the full server locally against a copy of
+- **Verified on the real ShipStation account (2026-12-30):** one write, on test order #PRO24061 with the owner's go —
+  only `advancedOptions.warehouseId` and `modifyDate` changed, the same order was updated, it stayed after ShipStation's
+  re-sync; a store-refresh request finishes in 21–31 s. ShipStation never imports pickup orders. No other real order
+  has been written.
+- **Going live is staged; every step needs the owner's go** (~~deploy with mode OFF~~ done 2026-12-30 → file
+  distribution at the end of a day → engine SHADOW on production → narrow LIVE pilot). Never start the full server locally against a copy of
   production data.
 
 ## Delivery (planned, mostly not built here)
