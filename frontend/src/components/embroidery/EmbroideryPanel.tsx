@@ -22,7 +22,7 @@ interface EmbOrder {
 }
 interface SyncInfo { configured: boolean; last: { at: string; error: string | null } | null }
 interface Meta {
-  kind: Kind; options: Option[]; shops: string[]; counts: { todo: number; nolabel: number }; todoByKind: Record<string, number>; ssWebUrl: string;
+  kind: Kind; options: Option[]; shops: string[]; counts: { todo: number; nolabel: number }; todoByKind: Record<string, number>; listFrom: string | null; ssWebUrl: string;
   sync: { shipstation: SyncInfo; dropbox: SyncInfo };
   tracking: { configured: boolean };
 }
@@ -323,6 +323,11 @@ function OrdersTab({ kind, meta }: { kind: Kind; meta?: Meta }) {
         </div>
       )}
 
+      {meta?.listFrom && !q && (
+        <div className="emb-listfrom" title="Orders bought before this day were tracked elsewhere. Type an order number in the search box to find one.">
+          This page lists orders from {new Date(meta.listFrom).toLocaleDateString("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric", year: "numeric" })} on. Older ones: search by order number.
+        </div>
+      )}
       <div className="emb-table-wrap">
         <table className="emb-table">
           <thead>
@@ -474,6 +479,9 @@ function beep(ok: boolean) {
   } catch { /* no sound */ }
 }
 
+/** The Etsy page(s) an order is on ("Laser"); an order of no page says so. */
+const kindNames = (o: EmbOrder) => o.kinds.map((k) => KIND_LABEL[k as Kind]).filter(Boolean).join(" + ") || "no page";
+
 function ScanTab() {
   const qc = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
@@ -511,19 +519,19 @@ function ScanTab() {
       {last && (
         <div className={`emb-flash ${MSG[last.result][0]}`}>
           <b>{MSG[last.result][1]}</b> · {last.code}
-          {last.order && <> · {last.order.shopName} · {last.order.products}
+          {last.order && <> · {kindNames(last.order)} · {last.order.shopName} · {last.order.products}
             {last.result === "already" && last.order.printedBy && <> · by {last.order.printedBy} {stamp(last.order.printedAt)}</>}</>}
         </div>
       )}
       {log.length > 0 && (
         <table className="emb-table emb-scanlog">
-          <thead><tr><th>Time</th><th>Code</th><th>Result</th><th>Shop</th><th>Product</th></tr></thead>
+          <thead><tr><th>Time</th><th>Code</th><th>Result</th><th>Page</th><th>Shop</th><th>Product</th></tr></thead>
           <tbody>
             {log.map((r) => (
               <tr key={r.at}>
                 <td>{new Date(r.at).toLocaleTimeString()}</td><td>{r.code}</td>
                 <td><span className={`emb-res ${MSG[r.result][0]}`}>{MSG[r.result][1]}</span></td>
-                <td>{r.order?.shopName ?? ""}</td><td>{r.order?.products ?? ""}</td>
+                <td>{r.order ? kindNames(r.order) : ""}</td><td>{r.order?.shopName ?? ""}</td><td>{r.order?.products ?? ""}</td>
               </tr>
             ))}
           </tbody>

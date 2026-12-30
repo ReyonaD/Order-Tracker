@@ -11,3 +11,6 @@ build/
 
 # Internal planning/design notes (not part of the app)
 memory-bank/
+
+# Railway config tooling: undo snapshot of the Config-as-Code cutover (local only)
+.railway/.cac-migration.json

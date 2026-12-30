@@ -114,8 +114,21 @@ export async function upsertSsOrder(o: SsOrder): Promise<Kind[]> {
     options: (i.options ?? []).map((p) => ({ name: p.name, value: p.value })),
     kind: classifyItem(i.name, i.sku, rs),
   }));
-  const kinds = orderKinds(items.map((i) => i.kind));
-  const products = [...new Set(lines.map((i) => productType(i.name ?? "")))].join(", ");
+  let kinds = orderKinds(items.map((i) => i.kind));
+  let products = [...new Set(lines.map((i) => productType(i.name ?? "")))].join(", ");
+  let stored: Prisma.InputJsonValue = items as Prisma.InputJsonValue;
+  // A re-send made by hand in ShipStation (same order number, a new label) has no item lines:
+  // it is the same product again, so it takes the items and work type of the order it repeats.
+  // Without this it matched no rule and was on no page.
+  const twins = await prisma.embOrder.findMany({
+    where: { orderNumber: o.orderNumber, ssOrderId: { not: o.orderId } },
+    select: { id: true, items: true, kinds: true, products: true }, orderBy: { orderDate: "asc" },
+  });
+  const itemsOf = (t: { items: Prisma.JsonValue }) => (Array.isArray(t.items) ? t.items : []);
+  if (!items.length) {
+    const src = twins.find((t) => itemsOf(t).length > 0);
+    if (src) { kinds = src.kinds.filter(isKind); products = src.products; stored = src.items as Prisma.InputJsonValue; }
+  }
   const data = {
     orderNumber: o.orderNumber,
     storeId: o.advancedOptions?.storeId ?? null,
@@ -127,7 +140,7 @@ export async function upsertSsOrder(o: SsOrder): Promise<Kind[]> {
     shippedAt: o.orderStatus === "shipped" ? ssDate(o.shipDate) : null,
     customerName: o.shipTo?.name ?? null,
     products,
-    items: items as Prisma.InputJsonValue,
+    items: stored,
     kinds,
     ssModifiedAt: ssDate(o.modifyDate),
   };
@@ -143,6 +156,11 @@ export async function upsertSsOrder(o: SsOrder): Promise<Kind[]> {
     create: { ssOrderId: o.orderId, ...data, ...cancel },
     update: { ...data, ...cancel },
   });
+  // the other way round: this order has items and a re-send of it arrived first
+  if (items.length) {
+    const empty = twins.filter((t) => itemsOf(t).length === 0).map((t) => t.id);
+    if (empty.length) await prisma.embOrder.updateMany({ where: { id: { in: empty } }, data: { kinds, products, items: stored } });
+  }
   return kinds;
 }
 

@@ -5,6 +5,7 @@
 import { Request, Response, Router } from "express";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
+import { DateTime } from "luxon";
 import { prisma } from "../db";
 import { requireAuth, requireEmbroidery } from "../middleware/auth";
 import { fetchByOrderNumber, reclassifyAll, ssConfigured, syncShipStation, syncStatus } from "../services/embroiderySync";
@@ -64,7 +65,20 @@ const baseView = (kind: Kind): Record<string, Prisma.EmbOrderWhereInput> => {
     all: {},
   };
 };
-const viewWhere = (kind: Kind, view: string): Prisma.EmbOrderWhereInput => ({ AND: [{ kinds: { has: kind } }, baseView(kind)[view]] });
+// A page can start on a date: orders bought before it were tracked elsewhere and stay out of
+// every list of that page (searching still finds them). Embroidery has no start. Texas
+// midnight; EMB_LIST_FROM_<KIND>=YYYY-MM-DD moves it, any other value ("off") removes it.
+const LIST_FROM: Partial<Record<Kind, string>> = { CUSTOM_DTF: "2027-01-01", LASER: "2027-01-01", APPAREL: "2027-01-01" };
+export const listFrom = (kind: Kind): Date | null => {
+  const v = (process.env[`EMB_LIST_FROM_${kind}`] ?? LIST_FROM[kind] ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const d = DateTime.fromISO(v, { zone: "America/Chicago" });
+  return d.isValid ? d.startOf("day").toJSDate() : null;
+};
+const viewWhere = (kind: Kind, view: string, searching = false): Prisma.EmbOrderWhereInput => {
+  const from = searching ? null : listFrom(kind);
+  return { AND: [{ kinds: { has: kind } }, baseView(kind)[view], from ? { orderDate: { gte: from } } : {}] };
+};
 const OLDEST_FIRST = new Set(["todo", "nolabel", "nodesign"]);
 
 // Column-header sorting (?sort=<key>&dir=asc|desc). Empty manual values sort last either way.
@@ -97,7 +111,7 @@ function listWhere(src: Record<string, unknown>, kind: Kind): { where: Prisma.Em
   const track = String(src.track ?? "").split(",").map((t) => t.trim()).filter((t) => /^[A-Z]{2,3}$/.test(t));
   const where: Prisma.EmbOrderWhereInput = {
     AND: [
-      viewWhere(kind, view),
+      viewWhere(kind, view, !!q),
       shop ? { shopName: shop } : {},
       track.length ? { trackStatus: { in: track } } : {},
       q ? { OR: [
@@ -160,6 +174,8 @@ embroideryRouter.get("/meta", safe(async (req, res) => {
     todoByKind: Object.fromEntries(kindCounts),
     // ShipStation has no direct order link; its order search by number is the closest.
     // The ship## host differs per account: SS_WEB_URL (e.g. https://ship11.shipstation.com).
+    // the page's lists start here (null = no start); the page says so above the table
+    listFrom: listFrom(kind)?.toISOString() ?? null,
     ssWebUrl: (process.env.SS_WEB_URL || "https://ship.shipstation.com").replace(/\/+$/, ""),
     sync: {
       shipstation: { configured: ssConfigured(), last: syncStatus() },
@@ -246,6 +262,17 @@ embroideryRouter.patch("/orders/:id", safe(async (req, res) => {
   res.json({ status: "success", order: (await withDesigns([order], kindOf(req)))[0] });
 }));
 
+/**
+ * Which record a scanned order number means when ShipStation has it more than once (the
+ * product was sent again): the newest one that still has to be produced. All printed →
+ * the newest (answered "already printed").
+ */
+export function scanTarget<T extends { printStatus: string | null; ssStatus: string; orderDate: Date }>(orders: T[]): T {
+  const newest = [...orders].sort((a, b) => b.orderDate.getTime() - a.orderDate.getTime());
+  return newest.find((o) => o.printStatus !== "PRINTED" && o.printStatus !== CANCELED && o.ssStatus !== "cancelled")
+    ?? newest.find((o) => o.printStatus !== "PRINTED") ?? newest[0];
+}
+
 /** Packing-slip barcode → PRINTED (any work type). */
 embroideryRouter.post("/scan", safe(async (req, res) => {
   const raw = String(req.body?.code ?? "").trim();
@@ -263,7 +290,7 @@ embroideryRouter.post("/scan", safe(async (req, res) => {
     catch (e) { console.warn("Etsy scan lookup:", (e as Error).message); }
   }
   if (!orders.length) { res.json({ status: "success", result: "unknown", code }); return; }
-  const o = orders[0];
+  const o = scanTarget(orders);
   if (o.printStatus === "PRINTED") {
     res.json({ status: "success", result: "already", code, order: o });
     return;
