@@ -37,6 +37,13 @@ Working locally never affects prod; **only `railway up` deploys.**
 - `railway up --service order-tracker --detach` from the repo root. **Deploy = uploading the
   working directory** (NOT git push); uncommitted changes still deploy. On start it runs
   `migrate:deploy` then `seed` then `start`; the root build compiles frontend then backend.
+- **Build/start settings live on the Railway service, not in the repo (since 2026-12-30).** Railway stopped
+  reading `railway.json` on 2027-01-01, so it was removed: builder NIXPACKS, build `npm run build`, start
+  `npm run start`, restart ON_FAILURE ×5 were written to the service with `.railway/railway.ts`
+  (`railway config plan` = preview; `railway config apply` = write **and redeploy**; needs `npm install` in
+  `.railway/`; run `railway` directly, not under `timeout`). `railway up` works as before. The file lists the
+  Postgres database and its volume on purpose — an apply deletes resources left out of it; never pass
+  `--confirm-destructive` without reading the plan. A branch that still carries `railway.json` is harmless.
 - Domain: https://order-tracker-production-5a11.up.railway.app · health `/health`.
 - Railway project `order-tracker` (id d69e3e36… is DTF Monitor; OT project id
   04e142cf-e135-4f43-98c0-541ab18f7428). Prod is **Postgres 18**.

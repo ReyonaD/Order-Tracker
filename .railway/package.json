@@ -1,0 +1,6 @@
+{
+  "name": "railway-config",
+  "private": true,
+  "description": "Only for `railway config plan/apply` (evaluates railway.ts). Not part of the app; Railway does not read .railway/ during deploys.",
+  "dependencies": { "railway": "3.26.0" }
+}
