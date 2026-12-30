@@ -250,9 +250,36 @@ printed. See memory note `delivery-feature` / the plan file.
   per `kind`. Manual columns per kind come from `KIND_COLUMNS`; keys that are real columns (customerService, orderStatus,
   designStatus, logoOrText, preparedBy, printStatus) are columns, the rest (csNote, info, designerNote, replies,
   printedOutBy, cancelReason, packStatus, …) live in `EmbOrder.fields` JSON. `printStatus` PRINTED is "produced" for
-  every kind (scan works for all). Views per kind in `KIND_VIEWS` (nodesign = embroidery only).
+  every kind (scan works for all); since 2026-12-30 the column is called **Print status** on every page and every
+  page's list has PRINTED (Laser's said DONE, which "To do" never understood — migration
+  `20261230150000_etsy_print_status_everywhere` renamed it). Views per kind in `KIND_VIEWS` (nodesign = embroidery only).
 - **To do start per kind:** `EMB_TODO_FROM_<KIND>` (e.g. `EMB_TODO_FROM_LASER=2026-12-11`) overrides `EMB_TODO_FROM`;
   Laser/Apparel start on the go-live day because nobody tracked them before.
+- **Where a page's lists start (2026-12-30):** `LIST_FROM` in routes/embroidery.ts — Custom DTF, Laser and Apparel
+  list only orders bought from **2027-01-01** (Texas midnight, `orderDate`) on, in EVERY view; Embroidery has no start.
+  `EMB_LIST_FROM_<KIND>=YYYY-MM-DD` moves it, any non-date value ("off") removes it. A search (`q`) ignores the start,
+  so an older order is still found by its number; `meta.listFrom` → the grey line above the table.
+- **Re-sends without item lines (2026-12-30):** a re-send made by hand in ShipStation (same order number, new label)
+  often has NO items, so it matched no rule (kind OTHER) and was on no page — 38 such records by 2026-12-28, 37 of
+  them repeats of Embroidery/Laser orders. `upsertSsOrder` now gives an item-less order the items, products and kinds
+  of the record it repeats (and fills an item-less twin when the order with items arrives later); the migration did
+  the same for the stored ones. Its `orderDate` is the day it was made in ShipStation, not the first purchase. The
+  28 Embroidery re-sends that already had a label then were set PRINTED by the migration (`printedBy` "Re-send (not
+  listed before)") so Embroidery's To do did not grow; re-sends made after that show in To do like any order.
+- **Scan and a number that exists twice:** `scanTarget` picks the newest record that still has to be produced
+  (not PRINTED / CANCELED / cancelled); all printed → "already". ShipStation's own barcode (`^#^<orderId>^`) is exact.
+  The scan result shows the page the order is on.
+- **Example rows (2026-12-30, temporary):** the owner asked for one example row on each page that starts in 2027.
+  `EXAMPLE-CUSTOMDTF`, `EXAMPLE-LASER`, `EXAMPLE-APPAREL` — `ssOrderId` -1/-2/-3 (the sync never produces a negative
+  id), shop "EXAMPLE (not a real order)", dated 2027-01-01, label "YES" so they sit in To do; typing the number on the
+  Scan printed tab marks it PRINTED. Remove them when the owner says so: `DELETE FROM "EmbOrder" WHERE "ssOrderId" < 0;`
+  (a small migration).
+- **Still on no page (2026-12-28 count):** doormats (SKU `DOR…`, 7 orders, kind OTHER) and plain DTF transfer
+  listings (kind DTF_TRANSFER, 4 orders). Ask the owner before giving them a page or a rule.
+- **Look at the Etsy pages locally:** `ETSY_LOCAL_DB=ot_etsy_test npx ts-node --transpile-only scripts/etsy_local.ts`
+  → http://127.0.0.1:3300 (only `/auth` + `/embroidery`, every key blanked, no jobs; logins in the file header).
+  The scratch database: `prisma migrate deploy` on an empty one, then load the `Emb*` tables from a local copy.
+  `npm test` runs `tests/*.test.ts`.
 - **Custom DTF** = the "NEW PHOTO CUSTOM" sheet (Nov+Dec 2026 imported: 414 orders, print date → PRINTED by "old sheet",
   USAMA → Prepared by). Its text columns (Information / What the designer wrote / Replies from messengers) are free text.
 - The same order number more than once in ShipStation = the product was sent again with a new label (**↻ Resend**

@@ -12,7 +12,8 @@
     "migrate": "prisma migrate dev",
     "migrate:deploy": "prisma migrate deploy",
     "seed": "ts-node prisma/seed.ts",
-    "studio": "prisma studio"
+    "studio": "prisma studio",
+    "test": "node -r ts-node/register/transpile-only --test tests/*.test.ts"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"

@@ -19,7 +19,8 @@ const sel = (key: string, label: string): ColDef => ({ key, label, type: "select
 const txt = (key: string, label: string): ColDef => ({ key, label, type: "text" });
 const bi = (key: string, label: string): ColDef => ({ key, label, type: "builtin" });
 
-// Column order follows each team's sheet. Builtins: product, design (Dropbox files), label
+// Column order follows each team's sheet. Every page has the same "Print status" column: a
+// packing-slip scan sets it to PRINTED, whatever the work type. Builtins: product, design (Dropbox files), label
 // (ShipStation label), printDate (printedAt), tracking (carrier status from "Check tracking").
 export const KIND_COLUMNS: Record<Kind, ColDef[]> = {
   EMBROIDERY: [
@@ -29,20 +30,20 @@ export const KIND_COLUMNS: Record<Kind, ColDef[]> = {
   ],
   CUSTOM_DTF: [
     txt("info", "Information about the order"), txt("designerNote", "What the designer wrote"), txt("replies", "Replies from messengers"),
-    bi("product", "Product"), bi("printDate", "Print date"), sel("csNote", "Customer service note"), sel("printStatus", "Status"),
+    bi("product", "Product"), bi("printDate", "Print date"), sel("csNote", "Customer service note"), sel("printStatus", "Print status"),
     sel("customerService", "Customer service"), sel("preparedBy", "Prepared by"), sel("printedOutBy", "Printed out by"),
     txt("cancelReason", "Reason for cancellation"), bi("label", "Label created"), bi("tracking", "Tracking"),
   ],
   LASER: [
-    bi("product", "Product"), bi("design", "Design"), sel("designStatus", "Design status"), sel("printStatus", "Production"), sel("packStatus", "Packaging"),
+    bi("product", "Product"), bi("design", "Design"), sel("designStatus", "Design status"), sel("printStatus", "Print status"), sel("packStatus", "Packaging"),
     bi("label", "Label created"), bi("tracking", "Tracking"), sel("preparedBy", "Prepared by"), txt("info", "Notes"),
   ],
   APPAREL: [
-    bi("product", "Product"), sel("printStatus", "Production"), sel("packStatus", "Packaging"), bi("label", "Label created"), bi("tracking", "Tracking"),
+    bi("product", "Product"), sel("printStatus", "Print status"), sel("packStatus", "Packaging"), bi("label", "Label created"), bi("tracking", "Tracking"),
     sel("preparedBy", "Prepared by"), txt("info", "Notes"),
   ],
-  DTF_TRANSFER: [bi("product", "Product"), sel("printStatus", "Production"), bi("label", "Label created"), bi("tracking", "Tracking")],
-  OTHER: [bi("product", "Product"), sel("printStatus", "Production"), bi("label", "Label created"), bi("tracking", "Tracking")],
+  DTF_TRANSFER: [bi("product", "Product"), sel("printStatus", "Print status"), bi("label", "Label created"), bi("tracking", "Tracking")],
+  OTHER: [bi("product", "Product"), sel("printStatus", "Print status"), bi("label", "Label created"), bi("tracking", "Tracking")],
 };
 
 /** Keys an operator may edit on this kind's page (plus "note"). */
