@@ -236,6 +236,15 @@ at 16:16 with the owner's permission — the first read brought 1,698 ShipStatio
 ship-from writer to **DRY** with refresh 10 min; the refresh request is not sent while `ROUTING_ALLOW_SHIPFROM` is
 missing (it is not a read). The Dropbox folders are still the old layout — nothing in this state looks at or moves a file.
 The Dispatch page shows "DTF Monitor responded 401" until DTF Monitor's routing version (`/api/route/*`) is deployed.
+**State 2026-12-30 17:25 CST (later than the paragraph above — this wins):** `ROUTING_ALLOW_SHIPFROM=1` was set on
+Railway at 17:20 at the owner's request, so the 10-minute ShipStation store refresh runs (first one 17:21, "A store
+refresh has been initiated") and the owner CAN switch the ship-from writer to ON from Admin › Routing; it is still
+**DRY** (writes nothing). `ROUTING_ALLOW_LIVE` is still NOT set (LIVE, File distribution and Dispatch moves refused —
+owner's go needed). DTF Monitor's routing version is live since 16:48 (its distributor off), so the Dispatch page
+loads; its "waiting" numbers are incomplete until the Dropbox folders are moved to the new layout. First SHADOW
+decision recorded 17:2x (TEXAS, K7). `main` is pushed to GitHub. The ShipStation test order #PRO24061 needs no
+restore: ShipStation closed the Detroit record (575650518, shipped) and re-created the order (575850121) from
+DTF Promo at 16:36.
 New shipping orders get `shipState/shipZip/shipCountry/shipBiz` filled from now on.
 Goal: a Shopify **shipping** order is printed at the production office whose label is cheapest, the label is
 bought from that office's address, and nobody chooses anything. Pickup orders are never changed by the engine.
